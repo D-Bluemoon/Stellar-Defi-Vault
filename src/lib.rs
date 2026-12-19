@@ -60,6 +60,7 @@ pub mod daily_community_tip; // issue #458 â€” daily stake-weighted feature
 pub mod governance_params; // issue #712 â€” governance quorum and pass threshold
 pub mod lockdrop_campaign; // issue #460 â€” lockdrop campaign
 pub mod address_blocklist; // admin blocklist for compromised or sanctioned accounts
+pub mod sep40_oracle; // issue #1049 — SEP-40 oracle consumer adapter
 pub mod withdrawal_allowlist; // user-defined withdrawal destination allowlist
 pub mod feature_flags; // feature-flag registry for optional modules
 pub mod rage_quit; // fee-free exit window during notice periods
