@@ -54,14 +54,24 @@ pub mod stake_quota;
 // keys, types, and entrypoints together instead of appending to a 25k-line
 // file. `DataKey` is at Soroban's 50-variant cap for `#[contracttype]` enums,
 // so all of them use raw `Symbol`-keyed storage as `balance.rs` does.
-pub mod balance_checkpoints; // issues #709, #710 — balance checkpoints and TWAB
-pub mod cross_pool_identity; // issue #470 — cross-pool identity
-pub mod daily_community_tip; // issue #458 — daily stake-weighted featured tip vote
-pub mod deposit_and_lock; // issue #747 — deposit_and_lock() atomic deposit + lock
-pub mod gauge_incentives; // issue #936 — bribe and incentive market for gauge votes
-pub mod governance_params; // issue #712 — governance quorum and pass threshold
-pub mod lockdrop_campaign; // issue #460 — lockdrop campaign
-pub mod minimum_unstake_amount; // issue #441 — minimum unstake amount
+pub mod balance_checkpoints; // issues #709, #710 â€” balance checkpoints and TWAB
+pub mod cross_pool_identity; // issue #470 â€” cross-pool identity
+pub mod daily_community_tip; // issue #458 â€” daily stake-weighted featured tip vote
+pub mod governance_params; // issue #712 â€” governance quorum and pass threshold
+pub mod lockdrop_campaign; // issue #460 â€” lockdrop campaign
+pub mod address_blocklist; // admin blocklist for compromised or sanctioned accounts
+pub mod withdrawal_allowlist; // user-defined withdrawal destination allowlist
+pub mod feature_flags; // feature-flag registry for optional modules
+pub mod rage_quit; // fee-free exit window during notice periods
+pub mod param_reasons; // reason strings on admin parameter changes
+pub mod upgrade_queue; // upgrader role + delayed, cancellable Wasm upgrades
+pub mod min_claim_amount; // minimum claim amount
+pub mod versioned; // versioned enum wrappers for persisted structs
+pub mod reward_rate_pipeline; // issue #1028 — ordered reward rate pipeline
+pub mod fee_engine; // issue #1029 — ordered fee engine
+pub mod guard_pipeline; // issue #1030 — ordered pre-action guard pipeline
+pub mod pool_metadata; // on-chain pool name/description/website/icon for frontends
+pub mod minimum_unstake_amount; // issue #441 â€” minimum unstake amount
 pub mod peg_stabilization;
 pub mod position_health_auto_recovery; // issue #459 â€” position health auto-recovery
 pub mod position_value_appreciation_log; // issue #469 â€” position value appreciation log
@@ -208,4 +218,7 @@ mod test_issue_920;
 mod test_issue_1018;
 
 #[cfg(test)]
-mod test_issue_985;
+mod test_reward_window;
+
+#[cfg(test)]
+mod test_strategy_auth;
