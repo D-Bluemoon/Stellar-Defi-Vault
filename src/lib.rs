@@ -210,3 +210,6 @@ mod test_solvency_report;
 
 #[cfg(test)]
 mod test_admin_abuse_simulation;
+
+#[cfg(test)]
+mod test_operation_order_property;
