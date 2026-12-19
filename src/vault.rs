@@ -6798,6 +6798,7 @@ impl VaultContract {
         crate::management_fee::accrue_and_mint(env);
         // Issue #869: a fixed-term series blocks exits until it matures.
         crate::vault_series::require_withdraw_allowed(env);
+        crate::grant_lock::require_unlocked(env, staker, shares);
         // Principal stays recoverable, but only to the owner's own address.
         crate::address_blocklist::require_withdrawal_allowed(env, staker, recipient)?;
         crate::withdrawal_allowlist::require_destination_allowed(env, staker, recipient)?;
