@@ -71,6 +71,7 @@ pub mod reward_rate_pipeline; // issue #1028 — ordered reward rate pipeline
 pub mod position_top_up; // issue #1045 — top up a locked position
 pub mod pool_outflow_cap; // issue #1042 — pool-wide rolling outflow cap
 pub mod price_twap; // issue #1041 — cumulative share-price oracle
+pub mod reserve_attestation; // issue #1040 — on-chain reserve attestations
 pub mod fee_engine; // issue #1029 — ordered fee engine
 pub mod guard_pipeline; // issue #1030 — ordered pre-action guard pipeline
 pub mod pool_metadata; // on-chain pool name/description/website/icon for frontends
