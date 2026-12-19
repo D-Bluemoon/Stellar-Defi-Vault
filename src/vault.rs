@@ -521,6 +521,46 @@ impl VaultContract {
         Ok(shares_minted)
     }
 
+    /// Returns the maximum amount `user` can currently deposit, returning 0 when
+    /// deposits are paused or any cap is reached.
+    pub fn max_deposit(env: Env, user: Address) -> i128 {
+        if crate::pause_mask::effective_mask(&env) != 0 {
+            return 0;
+        }
+        let mut limit = i128::MAX;
+        let user_cap = crate::max_deposit_cap::get_cap(&env);
+        if user_cap > 0 {
+            let user_shares = balance::get_shares(&env, &user).max(0);
+            limit = limit.min(user_cap.saturating_sub(user_shares).max(0));
+        }
+        let pool_cap = balance::get_pool_cap(&env);
+        if pool_cap > 0 {
+            let tvl = balance::get_total_deposited(&env).max(0);
+            limit = limit.min(pool_cap.saturating_sub(tvl).max(0));
+        }
+        limit.max(0)
+    }
+
+    /// Returns the maximum amount `user` can currently withdraw, reflecting
+    /// pause state and daily withdrawal limits.
+    pub fn max_withdraw(env: Env, user: Address) -> i128 {
+        if crate::pause_mask::effective_mask(&env) != 0 {
+            return 0;
+        }
+        let shares = balance::get_shares(&env, &user).max(0);
+        let daily_rem = crate::daily_withdrawal_limit::remaining(&env, &user).max(0);
+        shares.min(daily_rem)
+    }
+
+    /// Returns the maximum shares `user` can currently redeem, returning 0 when
+    /// paused.
+    pub fn max_redeem(env: Env, user: Address) -> i128 {
+        if crate::pause_mask::effective_mask(&env) != 0 {
+            return 0;
+        }
+        balance::get_shares(&env, &user).max(0)
+    }
+
     /// Deposit on behalf of `owner` using `spender`'s token allowance, and
     /// credit the minted shares to `receiver` (issue #874).
     ///

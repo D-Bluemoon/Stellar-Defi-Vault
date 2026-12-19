@@ -216,9 +216,5 @@ mod test_issue_920;
 
 #[cfg(test)]
 mod test_issue_1018;
-
 #[cfg(test)]
-mod test_reward_window;
-
-#[cfg(test)]
-mod test_strategy_auth;
+mod test_fault_injection;

@@ -31,3 +31,13 @@ Stellar Asset Contract (SAC) tokens represent classic Stellar assets bridged int
    All transfer failures cleanly abort operations, preventing partial state execution.
 3. **Solvency Auditing**:
    Routine automated monitoring via `get_solvency_report()` detects external balance modifications.
+
+## Storage Growth Griefing Audit (#1036)
+
+| Storage Structure | Growth Trigger | Current Bound / Guard | Attacker Cost & Mitigation |
+|---|---|---|---|
+| `DepositorIndex` / `Stakers` | First deposit per address | `min_stake` minimum deposit + unique-depositor cap | Requires at least `min_stake` per entry; dust deposits rejected |
+| `DepositWaitlist` | `join_waitlist` | Bounded queue capacity + per-address deduplication | One entry per address; bounded iteration |
+| `BalanceCheckpoints` | Stake/unstake/transfer actions | Capped checkpoint history / pruning | Bounded per-user checkpoint ring |
+| `ShareAllowance` | `approve` / `increase_allowance` | Temporary storage with explicit `expiration_ledger` | Auto-expires at `expiration_ledger`; zero persistent bloat |
+| `ValidatorDelegation` | `delegate` | Single active delegate per staker | Overwrites existing key; O(1) storage per user |
