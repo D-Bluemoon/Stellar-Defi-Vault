@@ -1003,6 +1003,10 @@ impl VaultContract {
             &staker,
             Self::projected_unstake_amount(&env, shares)?,
         )?;
+        crate::pool_outflow_cap::enforce_and_record(
+            &env,
+            Self::projected_unstake_amount(&env, shares)?,
+        );
         Self::do_unstake(&env, &staker, shares)
     }
 
