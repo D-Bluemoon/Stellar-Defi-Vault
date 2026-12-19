@@ -1,0 +1,84 @@
+name: PR Dependency Check
+
+on:
+  pull_request_target:
+    types: [opened, edited, synchronize, labeled, unlabeled, reopened]
+
+permissions:
+  pull-requests: write
+  issues: read
+
+jobs:
+  check-dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check declared Depends on #N dependencies
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const labels = (pr.labels || []).map((l) => l.name);
+            if (labels.includes("dependency-waived")) {
+              if (labels.includes("blocked")) {
+                await github.rest.issues.removeLabel({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: pr.number,
+                  name: "blocked",
+                }).catch(() => {});
+              }
+              return;
+            }
+
+            const body = pr.body || "";
+            const deps = new Set();
+            for (const m of body.matchAll(/Depends on #(\d+)/gi)) {
+              deps.add(Number(m[1]));
+            }
+            for (const m of body.matchAll(/(?:Closes|Fixes|Resolves)\s+#(\d+)/gi)) {
+              const linked = await github.rest.issues.get({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: Number(m[1]),
+              }).catch(() => null);
+              if (linked?.data?.body) {
+                for (const dm of linked.data.body.matchAll(/Depends on #(\d+)/gi)) {
+                  deps.add(Number(dm[1]));
+                }
+              }
+            }
+
+            const unresolved = [];
+            for (const depNum of deps) {
+              const dep = await github.rest.issues.get({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: depNum,
+              }).catch(() => null);
+              if (dep && dep.data.state !== "closed") {
+                unresolved.push(`#${depNum}`);
+              }
+            }
+
+            if (unresolved.length > 0) {
+              await github.rest.issues.addLabels({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: pr.number,
+                labels: ["blocked"],
+              });
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: pr.number,
+                body: `Unresolved dependencies detected: ${unresolved.join(", ")}. Add \`dependency-waived\` to override.`,
+              });
+            } else if (labels.includes("blocked")) {
+              await github.rest.issues.removeLabel({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: pr.number,
+                name: "blocked",
+              }).catch(() => {});
+            }
