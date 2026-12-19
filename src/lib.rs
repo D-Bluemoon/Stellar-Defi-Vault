@@ -62,6 +62,7 @@ pub mod lockdrop_campaign; // issue #460 â€” lockdrop campaign
 pub mod address_blocklist; // admin blocklist for compromised or sanctioned accounts
 pub mod sep40_oracle; // issue #1049 — SEP-40 oracle consumer adapter
 pub mod grant_lock; // issue #1048 — grants with a mandatory lock
+pub mod drip_withdrawal; // issue #1047 — streaming drip withdrawals
 pub mod withdrawal_allowlist; // user-defined withdrawal destination allowlist
 pub mod feature_flags; // feature-flag registry for optional modules
 pub mod rage_quit; // fee-free exit window during notice periods
