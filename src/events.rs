@@ -1,10 +1,105 @@
 use crate::storage::AdminAction;
-use soroban_sdk::{symbol_short, Address, Env, Symbol};
+use soroban_sdk::{contractevent, symbol_short, Address, Env, Symbol};
+
+/// Deposit event preserving the existing topic order and positional data.
+#[contractevent(topics = ["deposit"], data_format = "vec")]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DepositEvent {
+    /// Account that deposited.
+    #[topic]
+    pub depositor: Address,
+    /// Token amount deposited.
+    pub amount: i128,
+    /// Shares minted for the deposit.
+    pub shares_minted: i128,
+    /// Ledger sequence at which the deposit occurred.
+    pub ledger: u32,
+}
 
 pub fn deposit(env: &Env, depositor: &Address, amount: i128, shares_minted: i128, ledger: u32) {
-    let topics = (symbol_short!("deposit"), depositor);
-    env.events()
-        .publish(topics, (amount, shares_minted, ledger));
+    DepositEvent {
+        depositor: depositor.clone(),
+        amount,
+        shares_minted,
+        ledger,
+    }
+    .publish(env);
+}
+
+pub fn referral_bonus_paid(
+    env: &Env,
+    referrer: &Address,
+    referee: &Address,
+    referrer_bonus: i128,
+    referee_bonus: i128,
+    ledger: u32,
+) {
+    env.events().publish(
+        (symbol_short!("ref_bns"), referrer.clone(), referee.clone()),
+        (referrer_bonus, referee_bonus, ledger),
+    );
+}
+
+pub fn referral_earnings_claimed(
+    env: &Env,
+    referrer: &Address,
+    amount: i128,
+    ledger: u32,
+) {
+    env.events().publish(
+        (symbol_short!("ref_clm"), referrer.clone()),
+        (amount, ledger),
+    );
+}
+
+pub fn ve_boost_locked(
+    env: &Env,
+    user: &Address,
+    amount: i128,
+    duration_ledgers: u32,
+    unlock_ledger: u32,
+) {
+    env.events().publish(
+        (symbol_short!("ve_lck"), user.clone()),
+        (amount, duration_ledgers, unlock_ledger),
+    );
+}
+
+pub fn ve_boost_unlocked(
+    env: &Env,
+    user: &Address,
+    amount: i128,
+    ledger: u32,
+) {
+    env.events().publish(
+        (symbol_short!("ve_unl"), user.clone()),
+        (amount, ledger),
+    );
+}
+
+pub fn gauge_voted(
+    env: &Env,
+    user: &Address,
+    ledger: u32,
+) {
+    env.events().publish(
+        (symbol_short!("g_voted"), user.clone()),
+        ledger,
+    );
+}
+
+pub fn proposal_vote_changed(
+    env: &Env,
+    user: &Address,
+    proposal_id: u32,
+    support: bool,
+    weight: i128,
+    ledger: u32,
+) {
+    env.events().publish(
+        (symbol_short!("v_chg"), user.clone(), proposal_id),
+        (support, weight, ledger),
+    );
 }
 
 pub fn withdraw(
@@ -19,8 +114,46 @@ pub fn withdraw(
         .publish(topics, (shares_burned, amount_returned, ledger));
 }
 
+/// Emitted when a user exits through the paused-vault break-glass path.
+pub fn emergency_withdrawal(
+    env: &Env,
+    user: &Address,
+    amount_returned: i128,
+    rewards_forfeited: i128,
+    ledger: u32,
+) {
+    env.events().publish(
+        (symbol_short!("emg_wdraw"), user.clone()),
+        (amount_returned, rewards_forfeited, ledger),
+    );
+}
+
+pub fn position_locked(
+    env: &Env,
+    user: &Address,
+    lock_duration_ledgers: u32,
+    boost_bps: u32,
+    unlocks_at: u32,
+    ledger: u32,
+) {
+    env.events().publish(
+        (symbol_short!("pos_lock"), user.clone()),
+        (lock_duration_ledgers, boost_bps, unlocks_at, ledger),
+    );
+}
+
 pub fn unpaused(env: &Env, admin: &Address, ledger: u32) {
     let topics = (symbol_short!("unpaused"), admin);
+    env.events().publish(topics, (ledger,));
+}
+
+/// Emitted when a `pause_until` schedule lazily lifts a pause on some
+/// unrelated call, rather than via an explicit admin `unpause()` (issue
+/// #556) — no admin address is relevant here since no one authorized this
+/// specific transaction to unpause the pool; it just happened to be the
+/// first call after `target_ledger`.
+pub fn auto_unpaused(env: &Env, ledger: u32) {
+    let topics = (symbol_short!("auto_unp"),);
     env.events().publish(topics, (ledger,));
 }
 
@@ -161,6 +294,24 @@ pub fn position_opened(env: &Env, user: &Address, amount: i128) {
     let topics = (symbol_short!("pos_open"), user);
     env.events()
         .publish(topics, (amount, env.ledger().sequence()));
+}
+
+/// Emitted by `exit()` once rewards are paid and the whole position is closed.
+/// `principal` is what `recipient` actually received (after any penalty and
+/// fee), `reward` is what `user` received, and `fee` is the unstake fee charged.
+pub fn position_exited(
+    env: &Env,
+    user: &Address,
+    recipient: &Address,
+    principal: i128,
+    reward: i128,
+    fee: i128,
+) {
+    let topics = (symbol_short!("pos_exit"), user);
+    env.events().publish(
+        topics,
+        (principal, reward, fee, recipient.clone(), env.ledger().sequence()),
+    );
 }
 
 pub fn position_closed(env: &Env, user: &Address) {
@@ -364,6 +515,14 @@ pub fn auto_paused(env: &Env, reward_balance: i128, threshold: i128) {
 pub fn claimed(env: &Env, user: &Address, reward: i128, ledger: u32) {
     let topics = (symbol_short!("claimed"), user);
     env.events().publish(topics, (reward, ledger));
+}
+
+/// Emitted by `claim()` when a configured gas rebate is paid out of the
+/// dedicated gas-rebate pool alongside the ordinary reward payout (issue #569).
+pub fn gas_rebate_paid(env: &Env, user: &Address, amount: i128) {
+    let topics = (symbol_short!("gas_rbt"), user);
+    env.events()
+        .publish(topics, (amount, env.ledger().sequence()));
 }
 
 /// Emitted by `initialize` so indexers can detect new pool deployments on-chain.
@@ -574,6 +733,49 @@ pub fn proposal_created(env: &Env, proposer: &Address, proposal_id: u32, ends_at
     env.events().publish(topics, (proposal_id, ends_at));
 }
 
+/// Emitted when a proposal's bond is refunded to its proposer at
+/// `enact_proposal` time because the proposal reached quorum (win or
+/// lose). Distinct from `proposal_cancelled`'s refund, which happens
+/// earlier, when the proposer withdraws the proposal themselves.
+pub fn proposal_bond_refunded(
+    env: &Env,
+    proposer: &Address,
+    proposal_id: u32,
+    amount: i128,
+    ledger: u32,
+) {
+    let topics = (symbol_short!("bond_rfnd"), proposer);
+    env.events().publish(topics, (proposal_id, amount, ledger));
+}
+
+/// Emitted when a proposal's bond is slashed to the treasury at
+/// `enact_proposal` time because the proposal failed to reach quorum.
+pub fn proposal_bond_slashed(
+    env: &Env,
+    proposer: &Address,
+    proposal_id: u32,
+    amount: i128,
+    ledger: u32,
+) {
+    let topics = (symbol_short!("bond_slsh"), proposer);
+    env.events().publish(topics, (proposal_id, amount, ledger));
+}
+
+/// Emitted when the original proposer cancels their own proposal
+/// (`cancel_proposal`) before the window closes. `bond_refunded` is `0`
+/// when no bond was collected at creation.
+pub fn proposal_cancelled(
+    env: &Env,
+    proposer: &Address,
+    proposal_id: u32,
+    bond_refunded: i128,
+    ledger: u32,
+) {
+    let topics = (symbol_short!("prop_cncl"), proposer);
+    env.events()
+        .publish(topics, (proposal_id, bond_refunded, ledger));
+}
+
 /// Emitted when a staker votes on a governance proposal.
 pub fn proposal_voted(
     env: &Env,
@@ -586,6 +788,26 @@ pub fn proposal_voted(
     let topics = (symbol_short!("prop_vote"), voter);
     env.events()
         .publish(topics, (proposal_id, support, weight, ledger));
+}
+
+/// Emitted when a voter changes their side on an open proposal
+/// (`change_vote`). `weight` is the voter's originally recorded weight
+/// (unchanged by the switch) and `change_count` is how many times they have
+/// now changed their vote on this proposal.
+pub fn vote_changed(
+    env: &Env,
+    voter: &Address,
+    proposal_id: u32,
+    new_support: bool,
+    weight: i128,
+    change_count: u32,
+    ledger: u32,
+) {
+    let topics = (symbol_short!("vote_chg"), voter);
+    env.events().publish(
+        topics,
+        (proposal_id, new_support, weight, change_count, ledger),
+    );
 }
 
 /// Emitted when a governance proposal is enacted (whether or not it passed).
@@ -857,6 +1079,33 @@ pub fn milestone_achieved(
         .publish(topics, (milestone_id, milestone_name.clone(), ledger));
 }
 
+/// Emitted when a user successfully completes a quiz and unlocks a reward tier.
+pub fn quiz_completed(env: &Env, user: &Address, quiz_id: u32, tier_unlocked: u32, ledger: u32) {
+    let topics = (symbol_short!("quiz_comp"), user);
+    env.events()
+        .publish(topics, (quiz_id, tier_unlocked, ledger));
+}
+
+/// Emitted when a user fails a quiz attempt.
+pub fn quiz_attempt_failed(
+    env: &Env,
+    user: &Address,
+    quiz_id: u32,
+    remaining_attempts: u32,
+    ledger: u32,
+) {
+    let topics = (symbol_short!("quiz_fail"), user);
+    env.events()
+        .publish(topics, (quiz_id, remaining_attempts, ledger));
+}
+
+/// Emitted when an admin adds a new quiz.
+pub fn quiz_added(env: &Env, admin: &Address, quiz_id: u32, tier_unlocked: u32, ledger: u32) {
+    let topics = (symbol_short!("quiz_add"), admin);
+    env.events()
+        .publish(topics, (quiz_id, tier_unlocked, ledger));
+}
+
 // ── Issue #240: oracle-triggered lock-up release ──────────────────────────────
 
 pub fn condition_triggered(
@@ -886,6 +1135,23 @@ pub fn proposal_vetoed(
     let topics = (symbol_short!("prop_veto"), user);
     env.events()
         .publish(topics, (proposal_id, user_stake_bps, ledger));
+}
+
+/// Emitted when the guardian vetoes a proposal that passed its vote, during
+/// its execution delay. Distinct from `proposal_vetoed` above (the
+/// stake-weighted veto, issue #241): this one carries a `reason_hash`
+/// instead of a stake percentage, since the guardian's authority to veto
+/// comes from its role, not from holding a share of the pool.
+pub fn guardian_proposal_vetoed(
+    env: &Env,
+    guardian: &Address,
+    proposal_id: u32,
+    reason_hash: &soroban_sdk::BytesN<32>,
+    ledger: u32,
+) {
+    let topics = (Symbol::new(env, "proposal_vetoed"), guardian);
+    env.events()
+        .publish(topics, (proposal_id, reason_hash.clone(), ledger));
 }
 
 // ── Issue #256: governance vote weight delegation ──────────────────────────────
@@ -1073,6 +1339,16 @@ pub fn sunset_stage_changed(env: &Env, new_state: crate::storage::SunsetState, l
     env.events().publish(topics, (new_state, ledger));
 }
 
+/// Emitted once when `initiate_sunset` starts a graceful pool sunset
+/// (issue #525). `exit_deadline` is the ledger by which existing users are
+/// asked to have exited; deposits stay blocked for good afterwards, while
+/// withdrawals and claims remain open.
+pub fn sunset_initiated(env: &Env, admin: &Address, exit_deadline: u32) {
+    let topics = (symbol_short!("snst_ini"), admin);
+    env.events()
+        .publish(topics, (exit_deadline, env.ledger().sequence()));
+}
+
 pub fn force_resolved(
     env: &Env,
     user: &Address,
@@ -1087,39 +1363,19 @@ pub fn force_resolved(
 
 // ── Issue #286: debt NFT collateral ─────────────────────────────────────────
 
-pub fn debt_nft_minted(
-    env: &Env,
-    issuer: &Address,
-    nft_id: u32,
-    face_value: i128,
-    ledger: u32,
-) {
+pub fn debt_nft_minted(env: &Env, issuer: &Address, nft_id: u32, face_value: i128, ledger: u32) {
     let topics = (symbol_short!("dbt_mnt"), issuer);
-    env.events()
-        .publish(topics, (nft_id, face_value, ledger));
+    env.events().publish(topics, (nft_id, face_value, ledger));
 }
 
-pub fn debt_nft_burned(
-    env: &Env,
-    holder: &Address,
-    nft_id: u32,
-    ledger: u32,
-) {
+pub fn debt_nft_burned(env: &Env, holder: &Address, nft_id: u32, ledger: u32) {
     let topics = (symbol_short!("dbt_brn"), holder);
-    env.events()
-        .publish(topics, (nft_id, ledger));
+    env.events().publish(topics, (nft_id, ledger));
 }
 
-pub fn debt_nft_transferred(
-    env: &Env,
-    from: &Address,
-    to: &Address,
-    nft_id: u32,
-    ledger: u32,
-) {
+pub fn debt_nft_transferred(env: &Env, from: &Address, to: &Address, nft_id: u32, ledger: u32) {
     let topics = (symbol_short!("dbt_trn"), from);
-    env.events()
-        .publish(topics, (to, nft_id, ledger));
+    env.events().publish(topics, (to, nft_id, ledger));
 }
 
 // ── Issue #283: position AMM ─────────────────────────────────────────────────
@@ -1133,8 +1389,10 @@ pub fn swap_executed(
     ledger: u32,
 ) {
     let topics = (symbol_short!("swap_exe"), offerer);
-    env.events()
-        .publish(topics, (counterparty, offerer_amount, counterparty_amount, ledger));
+    env.events().publish(
+        topics,
+        (counterparty, offerer_amount, counterparty_amount, ledger),
+    );
 }
 
 // ── Issue #284: reward prediction market ─────────────────────────────────────
@@ -1149,6 +1407,11 @@ pub fn market_resolved(
     let topics = (symbol_short!("mkt_rsl"), env.current_contract_address());
     env.events()
         .publish(topics, (outcome, winning_side_total, losing_side_total, ledger));
+    let topics = (symbol_short!("mkt_rsl"),);
+    env.events().publish(
+        topics,
+        (outcome, winning_side_total, losing_side_total, ledger),
+    );
 }
 
 // ── Issue #285: cross-pool yield detector ────────────────────────────────────
@@ -1161,8 +1424,7 @@ pub fn higher_yield_detected(
     ledger: u32,
 ) {
     let topics = (symbol_short!("hi_yld"), competitor);
-    env.events()
-        .publish(topics, (their_rate, our_rate, ledger));
+    env.events().publish(topics, (their_rate, our_rate, ledger));
 }
 // ── Issue #281: Fee Revenue Sharing ──────────────────────────────────────────
 
@@ -1177,13 +1439,7 @@ pub fn revenue_distributed(
         .publish(topics, (merkle_root.clone(), total_amount, ledger));
 }
 
-pub fn revenue_share_claimed(
-    env: &Env,
-    user: &Address,
-    amount: i128,
-    epoch: u32,
-    ledger: u32,
-) {
+pub fn revenue_share_claimed(env: &Env, user: &Address, amount: i128, epoch: u32, ledger: u32) {
     let topics = (symbol_short!("rev_clm"), user);
     env.events().publish(topics, (amount, epoch, ledger));
 }
@@ -1266,4 +1522,398 @@ pub fn fee_buyback_executed(
 pub fn onboarding_completed(env: &Env, user: &Address, ledger: u32) {
     let topics = (symbol_short!("onb_done"), user);
     env.events().publish(topics, (ledger,));
+}
+/// Issue #242: emitted when a stake receives a matching contribution.
+pub fn stake_matched(
+    env: &Env,
+    user: &Address,
+    stake_amount: i128,
+    match_amount: i128,
+    ledger: u32,
+) {
+    let topics = (symbol_short!("stk_match"), user);
+    env.events()
+        .publish(topics, (stake_amount, match_amount, ledger));
+}
+
+/// Issue #243: emitted when a user purchases unstake insurance.
+pub fn insurance_purchased(env: &Env, user: &Address, premium: i128, coverage: i128, ledger: u32) {
+    let topics = (symbol_short!("ins_buy"), user);
+    env.events().publish(topics, (premium, coverage, ledger));
+}
+
+// ── Keeper registry ───────────────────────────────────────────────────────────
+
+pub fn keeper_registered(env: &Env, keeper: &Address, ledger: u32) {
+    let topics = (symbol_short!("kpr_reg"), keeper);
+    env.events().publish(topics, (ledger,));
+}
+
+pub fn keeper_deregistered(env: &Env, keeper: &Address, ledger: u32) {
+    let topics = (symbol_short!("kpr_dreg"), keeper);
+    env.events().publish(topics, (ledger,));
+}
+
+// ── Epoch reward outflow cap ─────────────────────────────────────────────────
+
+/// Emitted when a claim exceeds the remaining epoch cap headroom and the
+/// excess is queued as a `DeferredReward`, claimable once `next_epoch_start`
+/// is reached.
+pub fn reward_deferred(env: &Env, user: &Address, deferred_amount: i128, next_epoch_start: u32) {
+    let topics = (symbol_short!("rwd_defr"), user);
+    env.events().publish(
+        topics,
+        (deferred_amount, next_epoch_start, env.ledger().sequence()),
+    );
+}
+
+/// Issue #244: emitted when rewards are claimed in a non-stake output token.
+// ── Issue #374: admin action nonce (replay protection) ───────────────────────
+
+/// Emitted by `execute_admin_action_with_nonce()` after a nonce-gated admin
+/// action successfully executes. `nonce` is the value that was just consumed
+/// — the admin's next call must supply `nonce + 1`.
+pub fn admin_action_nonce_consumed(env: &Env, admin: &Address, nonce: u64, ledger: u32) {
+    let topics = (symbol_short!("adm_nonce"), admin);
+    env.events().publish(topics, (nonce, ledger));
+}
+
+// ── Issue #376: halving countdown ─────────────────────────────────────────────
+// Read-only advisory (like `reward_smoothing()`'s `SmoothingStatus`) — no
+// event to emit, nothing about pool state changes when it's queried.
+
+// ── Issue #375: governance proposal comment thread ────────────────────────────
+
+/// Emitted by `post_proposal_comment()` when a stake-weighted comment is
+/// added to a proposal's thread.
+pub fn proposal_comment_posted(
+    env: &Env,
+    author: &Address,
+    proposal_id: u32,
+    stake_weight: i128,
+    ledger: u32,
+) {
+    let topics = (symbol_short!("prop_cmt"), author);
+    env.events()
+        .publish(topics, (proposal_id, stake_weight, ledger));
+}
+
+// ── Issue #377: position health alert ─────────────────────────────────────────
+
+/// Emitted by `position_health_alert()` when at least one attention-worthy
+/// condition is true for the checked position.
+pub fn position_health_alert(
+    env: &Env,
+    user: &Address,
+    approaching_expiry: bool,
+    lock_ending_soon: bool,
+    loan_at_risk: bool,
+    rewards_near_cap: bool,
+    ledger: u32,
+) {
+    let topics = (symbol_short!("pos_hlth"), user);
+    env.events().publish(
+        topics,
+        (
+            approaching_expiry,
+            lock_ending_soon,
+            loan_at_risk,
+            rewards_near_cap,
+            ledger,
+        ),
+    );
+}
+
+pub fn reward_claimed_in_token(
+    env: &Env,
+    user: &Address,
+    reward_amount: i128,
+    output_token: &Address,
+    output_amount: i128,
+    ledger: u32,
+) {
+    let topics = (symbol_short!("rw_in_tok"), user);
+    env.events().publish(
+        topics,
+        (reward_amount, output_token.clone(), output_amount, ledger),
+    );
+}
+
+// ── Issue #392: loyalty points events ───────────────────────────────────────
+
+pub fn points_awarded(env: &Env, user: &Address, amount: u32, new_balance: u32, ledger: u32) {
+    let topics = (symbol_short!("loy_awd"), user.clone());
+    env.events().publish(topics, (amount, new_balance, ledger));
+}
+
+pub fn points_redeemed(
+    env: &Env,
+    user: &Address,
+    amount: u32,
+    benefit: crate::storage::PointsBenefit,
+    new_balance: u32,
+    ledger: u32,
+) {
+    let topics = (symbol_short!("loy_rdm"), user.clone());
+    env.events()
+        .publish(topics, (amount, benefit, new_balance, ledger));
+}
+
+pub fn loyalty_config_updated(env: &Env, rules_len: u32, ledger: u32) {
+    let topics = (symbol_short!("loy_cfg"),);
+    env.events().publish(topics, (rules_len, ledger));
+}
+
+/// Emitted when an address's KYC approval status changes.
+pub fn kyc_status_changed(env: &Env, user: &Address, approved: bool) {
+    let topics = (symbol_short!("kyc_set"), user);
+    env.events().publish(topics, approved);
+}
+
+// ── Issue #541: deposit receipt memo ─────────────────────────────────────────
+
+/// Emitted by `deposit_with_memo()` (issue #541).
+pub fn deposit_completed(
+    env: &Env,
+    depositor: &Address,
+    amount: i128,
+    shares_minted: i128,
+    memo: &soroban_sdk::String,
+    ledger: u32,
+) {
+    let topics = (Symbol::new(env, "deposit_completed"), depositor);
+    env.events()
+        .publish(topics, (amount, shares_minted, memo.clone(), ledger));
+}
+
+// ── Issue #540: scheduled reward-rate ramp ───────────────────────────────────
+
+/// Emitted when a linear reward-rate ramp begins (issue #540).
+pub fn rate_ramp_started(
+    env: &Env,
+    start_rate_bps: u32,
+    target_rate_bps: u32,
+    duration_ledgers: u32,
+    start_ledger: u32,
+) {
+    let topics = (Symbol::new(env, "rate_ramp_started"),);
+    env.events().publish(
+        topics,
+        (
+            start_rate_bps,
+            target_rate_bps,
+            duration_ledgers,
+            start_ledger,
+        ),
+    );
+}
+
+/// Emitted when a linear reward-rate ramp completes or is settled (issue #540).
+pub fn rate_ramp_completed(env: &Env, final_rate_bps: u32, ledger: u32) {
+    let topics = (Symbol::new(env, "rate_ramp_completed"),);
+    env.events()
+        .publish(topics, (final_rate_bps, ledger));
+}
+
+// ── Issue #539: per-token fee override ───────────────────────────────────────
+
+/// Emitted when a per-token fee override is configured or cleared (issue #539).
+pub fn token_fee_override_set(
+    env: &Env,
+    token: &Address,
+    deposit_fee_bps: Option<u32>,
+    unstake_fee_bps: Option<u32>,
+    ledger: u32,
+) {
+    let topics = (Symbol::new(env, "token_fee_set"), token);
+    env.events()
+        .publish(topics, (deposit_fee_bps, unstake_fee_bps, ledger));
+}
+
+// ── Issues #542-545 ────────────────────────────────────────────────────────
+
+/// Emitted once per low episode when the reward pool drops below the
+/// admin-configured threshold relative to outstanding obligations (#544).
+/// The notified flag resets on recovery, so a new episode emits again —
+/// but repeated calls while continuously low never re-emit.
+pub fn reward_pool_low(
+    env: &Env,
+    pool_balance: i128,
+    outstanding_obligations: i128,
+    threshold_bps: u32,
+    ledger: u32,
+) {
+    let topics = (symbol_short!("rwpl_low"),);
+    env.events().publish(
+        topics,
+        (pool_balance, outstanding_obligations, threshold_bps, ledger),
+    );
+}
+
+/// Emitted when a keeper records an APY snapshot into the rolling history (#543).
+pub fn apy_snapshot_recorded(env: &Env, apy_bps: u32, ledger: u32) {
+    let topics = (symbol_short!("apy_snap"),);
+    env.events().publish(topics, (apy_bps, ledger));
+}
+
+// ── Issues #701-#704: fee holiday and insurance reserve ──────────────────────
+
+/// Emitted when the admin starts a fee holiday (issue #703).
+pub fn fee_holiday_started(env: &Env, ends_at_ledger: u32, ledger: u32) {
+    let topics = (Symbol::new(env, "fee_holiday_started"),);
+    env.events().publish(topics, (ends_at_ledger, ledger));
+}
+
+/// Emitted when a fee holiday ends, either through `end_fee_holiday` or lazily
+/// the first time a fee calculation sees that it has expired (issue #703).
+pub fn fee_holiday_ended(env: &Env, ends_at_ledger: u32, ledger: u32) {
+    let topics = (Symbol::new(env, "fee_holiday_ended"),);
+    env.events().publish(topics, (ends_at_ledger, ledger));
+}
+
+/// Emitted when the admin releases funds from the insurance reserve (issue #704).
+pub fn insurance_reserve_used(
+    env: &Env,
+    admin: &Address,
+    amount: i128,
+    reason_hash: &soroban_sdk::BytesN<32>,
+    ledger: u32,
+) {
+    let topics = (Symbol::new(env, "insurance_reserve_used"), admin);
+    env.events()
+        .publish(topics, (amount, reason_hash.clone(), ledger));
+}
+
+/// Emitted when an admin proposes a new administrator address (Issue #738).
+pub fn admin_proposal_created(env: &Env, admin: &Address, new_admin: &Address) {
+    env.events().publish(
+        (symbol_short!("adm_prop"), admin.clone()),
+        (new_admin.clone(), env.ledger().sequence()),
+    );
+}
+
+/// Emitted when a proposed admin accepts and completes the transfer (Issue #738).
+pub fn admin_proposal_accepted(env: &Env, old_admin: &Address, new_admin: &Address) {
+    env.events().publish(
+        (symbol_short!("adm_acpt"), old_admin.clone()),
+        (new_admin.clone(), env.ledger().sequence()),
+    );
+}
+
+/// Emitted when an admin cancels an active admin transfer proposal (Issue #738).
+pub fn admin_proposal_cancelled(env: &Env, admin: &Address, cancelled_admin: &Address) {
+    env.events().publish(
+        (symbol_short!("adm_canc"), admin.clone()),
+        (cancelled_admin.clone(), env.ledger().sequence()),
+    );
+}
+
+/// Emitted whenever a deprecated entrypoint is invoked (issue #881).
+///
+/// `function` names the deprecated entrypoint and `caller` is the address that
+/// signed the call, so indexers can find remaining integrations before the
+/// removal release. See `docs/DEPRECATION.md` for the notice period and the
+/// list of deprecated entrypoints.
+pub fn deprecated_call(env: &Env, caller: &Address, function: &Symbol, ledger: u32) {
+    env.events().publish(
+        (symbol_short!("deprec"), caller.clone()),
+        (function.clone(), ledger),
+    );
+}
+
+/// Emitted when the global reward accumulator index updates (Issue #650).
+pub fn reward_accumulator_updated(env: &Env, global_index: i128, ledger: u32) {
+    env.events().publish(
+        (symbol_short!("rw_acc"),),
+        (global_index, ledger),
+    );
+}
+
+/// Emitted when the minimum idle buffer ratio is updated (issue #765).
+pub fn min_idle_ratio_updated(env: &Env, admin: &Address, bps: u32, ledger: u32) {
+    env.events().publish(
+        (symbol_short!("idle_upd"), admin.clone()),
+        (bps, ledger),
+    );
+}
+
+/// Emitted when funds are allocated to a strategy adapter (issue #765).
+pub fn strategy_allocated(env: &Env, adapter: &Address, amount: i128, ledger: u32) {
+    env.events().publish(
+        (symbol_short!("str_alloc"), adapter.clone()),
+        (amount, ledger),
+    );
+}
+
+/// Emitted when funds are pulled from a strategy to satisfy a withdrawal (issue #765).
+pub fn strategy_pulled(env: &Env, adapter: &Address, amount: i128, ledger: u32) {
+    env.events().publish(
+        (symbol_short!("str_pull"), adapter.clone()),
+        (amount, ledger),
+    );
+}
+
+/// Emitted when strategy yield is harvested and performance fee taken (issue #766).
+pub fn harvested(env: &Env, strategy: &Address, gain: i128, fee: i128, ledger: u32) {
+    let topics = (Symbol::new(env, "harvested"), strategy.clone());
+    env.events().publish(topics, (gain, fee, ledger));
+}
+
+/// Emitted when a strategy shortfall or realized loss is recorded (issue #767).
+pub fn strategy_loss_recorded(
+    env: &Env,
+    strategy: &Address,
+    total_loss: i128,
+    reserve_absorbed: i128,
+    share_price_absorbed: i128,
+    ledger: u32,
+) {
+    let topics = (Symbol::new(env, "strategy_loss_recorded"), strategy.clone());
+    env.events().publish(
+        topics,
+        (total_loss, reserve_absorbed, share_price_absorbed, ledger),
+    );
+}
+
+/// Emitted when a strategy is emergency unwound and disabled (issue #768).
+pub fn strategy_unwound(
+    env: &Env,
+    strategy: &Address,
+    recovered: i128,
+    loss: i128,
+    ledger: u32,
+) {
+    let topics = (Symbol::new(env, "strategy_unwound"), strategy.clone());
+    env.events().publish(topics, (recovered, loss, ledger));
+}
+
+/// Emitted when a queued operator slash is executed (issue #933).
+#[allow(clippy::too_many_arguments)]
+pub fn operator_slashed(
+    env: &Env,
+    operator: &Address,
+    slash_id: u32,
+    amount_bps: u32,
+    slash_amount: i128,
+    to_insurance: i128,
+    to_delegators: i128,
+    evidence_hash: &soroban_sdk::BytesN<32>,
+    ledger: u32,
+) {
+    let topics = (
+        Symbol::new(env, "operator_slashed"),
+        operator.clone(),
+        slash_id,
+    );
+    env.events().publish(
+        topics,
+        (
+            amount_bps,
+            slash_amount,
+            to_insurance,
+            to_delegators,
+            evidence_hash.clone(),
+            ledger,
+        ),
+    );
 }

@@ -1,36 +1,22 @@
 use soroban_sdk::{
-    contract, contractimpl, panic_with_error, symbol_short, token, Address, Bytes, Env, String,
-    Symbol, Vec,
+    contract, contractimpl, contracttype, symbol_short, token, Address, Bytes,
+    Env, IntoVal, String, Symbol, Val, Vec,
 };
 
 use crate::{
     admin, balance,
-    errors::{VaultError, VaultExtError, VaultFeatureError},
+    errors::VaultError,
     events,
     nft::StakeReceiptNFTClient,
     storage::{
-        AccessTier, AchievementLeaderboardEntry, AdminAction, AdminProposal, AuctionBid,
-        AutoConvertConfig, BoostTierProgress,
-        BootstrapConfig, BrandingConfig, CampaignInfo, CapacityAuction, ChangelogEntry, ClaimWindow,
-        ContractAddresses, ContractDelegate, ContractMetadata, DataKey, DayBucket, DebtNFT,
-        DelegationChain, DynamicFeeConfig,
-        EpochState, FeeRecipient, FlashStakeReceipt, GovernanceProposal, HalvingConfig,
-        InsurancePolicy, InsuranceProduct, InterfaceId, LeaderboardEntry, Loan, LoanConfig,
-        LotteryConfig, MerkleRoot, MigrationExport, Milestone, MilestoneCondition, MultisigConfig,
-        OptimalClaimAdvice, PauseInfo, PauseReason, PendingAction, PoolComparison, PoolConfig,
-        PoolHealthReport, PoolStats, PredictionMarket, PriceCondition, PriorityBidRecord, ProposableParam,
-        RateHistoryEntry, ReferralLeaderboardEntry, ReferralTreeNode, ReputationScore,
-        RewardMultiplierBreakdown, RevenueShareMerkleRoot, RevenueSharingConfig, RoundingPolicy,
-        Season, SmoothingSchedule, SmoothingStatus,
-        StakeAction, StakeHistoryEntry, StakePosition, StakeStreak, StakingCertificate,
-        StakingEfficiencyScore, StorageUsageReport, SunsetState, SwapOffer, TaxReport, Tournament,
-        TriggerDirection, UnbondingPosition, UnstakeCheckResult, UserStats, UserSummary,
-        OnboardingChecklist, VestingEntry, YieldComparison,
+        CampaignInfo, ChangelogEntry, ClaimWindow, DataKey, InterfaceId, LeaderboardEntry,
+        PoolConfig, PoolStats, StakeAction, StakeHistoryEntry, StakePosition, StakeStreak,
+        UnbondingPosition, UnstakeCheckResult, UserStats, UserSummary, VestingEntry,
     },
 };
 
 /// Minimal interface for the Stellar DEX router `swap_and_stake` calls into
-/// (issue #205). This contract doesn't own or embed a DEX — it's a thin
+/// (issue #205). This contract doesn't own or embed a DEX ΓÇö it's a thin
 /// client for whatever router contract the admin configures via
 /// `set_dex_router()`, so any router implementing this same function
 /// signature (a common shape for Soroban AMM/router contracts) works.
@@ -60,16 +46,24 @@ pub(crate) const MAX_STAKE_HISTORY: u32 = 5;
 pub(crate) const MAX_CHANGELOG_ENTRIES: u32 = 10;
 
 pub(crate) const CONTRACT_VERSION: &str = "0.1.0";
-pub(crate) const CONTRACT_NAME: &str = "stellar-staking-pool";
-pub(crate) const CONTRACT_DESCRIPTION: &str =
-    "A staking pool contract for Stellar DeFi vault positions.";
+/// On-chain interface / event-schema version (issue #1014).
+/// Bumped independently of `CONTRACT_VERSION` on any interface or event
+/// schema change. See `docs/VERSIONING.md`.
+pub(crate) const INTERFACE_VERSION: &str = "1.0.0";
 pub(crate) const BOOST_BPS_BASE: u32 = 10_000;
 pub(crate) const MAX_BOOST_TIERS: u32 = 5;
+pub(crate) const MAX_BATCH_ENTRIES: u32 = 20;
+pub(crate) const MAX_FEE_RECIPIENTS: u32 = 5;
+pub(crate) const MAX_MULTISIG_ADMINS: u32 = 5;
+pub(crate) const MAX_COMPARISON_POOLS: u32 = 5;
+pub(crate) const MAX_COMPETITOR_POOLS: u32 = 10;
+pub(crate) const MAX_WAVE_USERS: u32 = 50;
+pub(crate) const MAX_KYC_APPROVALS: u32 = 50;
 pub(crate) const MAX_HISTORY_SNAPSHOTS: u32 = 100;
-pub(crate) const STELLAR_LEDGERS_PER_YEAR: u32 = 6_307_200;
+pub(crate) use crate::constants::STELLAR_LEDGERS_PER_YEAR;
 pub(crate) const MAX_UNSTAKE_FEE_BPS: u32 = 500;
 /// Approximate number of Stellar ledgers in one day at 5 s/ledger (issue #133).
-pub(crate) const LEDGERS_PER_DAY: u32 = 17_280;
+pub(crate) use crate::constants::LEDGERS_PER_DAY;
 /// Days of runway below which a refill alert is emitted.
 pub(crate) const REFILL_ALERT_DAYS: u32 = 30;
 /// Fraction of total_staked reserved as a liquidity buffer, never deployed to
@@ -87,7 +81,7 @@ pub(crate) const TOP_UP_COST: u64 = 50_000;
 pub(crate) const REPUTATION_SUB_SCORE_MAX: u32 = 2500;
 /// Points deducted per lifetime claim (100 bps = 1% of max consistency score).
 pub(crate) const REPUTATION_CLAIM_DECAY_BPS: u32 = 100;
-/// Longest window a reward addition may be smoothed over — one year (issue #235).
+/// Longest window a reward addition may be smoothed over ΓÇö one year (issue #235).
 pub(crate) const MAX_SMOOTHING_PERIOD_LEDGERS: u32 = STELLAR_LEDGERS_PER_YEAR;
 /// Deepest referral level `referral_tree_data` will walk (issue #236).
 pub(crate) const MAX_REFERRAL_TREE_DEPTH: u32 = 3;
@@ -115,13 +109,84 @@ pub(crate) const LIQUIDATION_LTV_BPS: u32 = 9_000;
 /// Most active stakers `get_reward_gini_coefficient()` will process in one
 /// call before reverting with `TooManyStakers` (issue #275).
 pub(crate) const MAX_GINI_STAKERS: u32 = 100;
+/// Most rows `get_top_depositors()` will return, whatever `limit` asks for
+/// (issue #523). Keeps the response small enough to render in one page and
+/// bounds the memory its ranking sort can occupy.
+pub const MAX_TOP_DEPOSITORS: u32 = 50;
+/// Most registered depositors a single `get_top_depositors()` call will read
+/// (issue #523). This is that call's per-invocation persistent-read ceiling;
+/// see the query's docs for what is traded away past it. Sized to match
+/// `MAX_GINI_STAKERS`, the other full-registry scan in the contract.
+pub const MAX_DEPOSITOR_SCAN: u32 = 200;
 /// Most seasons `add_season()` will keep scheduled at once (issue #276).
 pub(crate) const MAX_SEASONS: u32 = 10;
 /// Longest allowed `set_staker_bio()` bio, in bytes (issue #274).
 pub(crate) const MAX_BIO_LEN: u32 = 160;
+/// Maximum human-readable pause message length, in bytes.
+pub(crate) const MAX_PAUSE_MESSAGE_LEN: u32 = 200;
+/// Maximum persisted pool-description length, in bytes.
+pub(crate) const MAX_POOL_DESCRIPTION_LEN: u32 = 200;
+/// Exact SHA-256 digest size for bug-bounty description references.
+pub(crate) const BUG_BOUNTY_DESCRIPTION_HASH_LEN: u32 = 32;
+/// Maximum reward movement trigger label length, in bytes.
+pub(crate) const MAX_TRIGGERED_BY_LEN: u32 = 128;
+/// Maximum spending purpose length, in bytes.
+pub(crate) const MAX_SPENDING_PURPOSE_LEN: u32 = 200;
+/// Maximum season name length, in bytes.
+pub(crate) const MAX_SEASON_NAME_LEN: u32 = 64;
+/// Maximum milestone name length, in bytes.
+pub(crate) const MAX_MILESTONE_NAME_LEN: u32 = 64;
+/// Maximum oracle asset identifier length, in bytes.
+pub(crate) const MAX_ASSET_ID_LEN: u32 = 64;
+/// Exact SHA-256 digest size for quiz question and answer hashes.
+pub(crate) const QUIZ_HASH_LEN: u32 = 32;
+/// Exact SHA-256 digest size for Merkle distribution roots.
+pub(crate) const MERKLE_ROOT_HASH_LEN: u32 = 32;
+/// Exact SHA-256 digest size for revenue-share Merkle roots.
+pub(crate) const REVENUE_MERKLE_ROOT_HASH_LEN: u32 = 32;
 
 #[contract]
 pub struct VaultContract;
+
+/// Issue #939: on-chain upgrade history handler.
+///
+/// Manages the on-chain upgrade record storage, keeping a bounded vector of
+/// upgrade records (wasm_hash, ledger, storage_version) for frontends and
+/// integrators to verify active contract code.
+struct UpgradeHandler;
+
+impl UpgradeHandler {
+    fn record(env: &Env, wasm_hash: soroban_sdk::Bytes, storage_version: u32, ledger: u32) {
+        let key = (Symbol::new(env, "upg"),);
+        let mut records: Vec<storage::UpgradeRecord> = env
+            .storage()
+            .instance()
+            .get(&key)
+            .unwrap_or_else(|| Vec::new(env));
+        // Keep only the latest 20 upgrade records
+        if records.len() >= 20 {
+            records.drain(..records.len() - 20);
+        }
+        records.push_back(storage::UpgradeRecord {
+            wasm_hash,
+            ledger,
+            storage_version,
+        });
+        env.storage()
+            .instance()
+            .set(&key, &records);
+    }
+
+    fn get_record(env: &Env, index: u32) -> Option<storage::UpgradeRecord> {
+        let key = (Symbol::new(env, "upg"),);
+        let records: Vec<storage::UpgradeRecord> = env
+            .storage()
+            .instance()
+            .get(&key)
+            .unwrap_or(Vec::new(env));
+        records.get(index as usize).cloned()
+    }
+}
 
 #[contractimpl]
 impl VaultContract {
@@ -130,20 +195,32 @@ impl VaultContract {
     /// `reward_rate_bps` sets the initial APR in basis points (max `MAX_RATE_BPS`).
     /// Pass `0` to start with no reward rate and configure it later via `set_reward_rate_bps`.
     ///
-    /// `stake_decimals` and `reward_decimals` declare the decimal precision of
-    /// the stake and reward tokens so reward amounts can be normalized when the
-    /// two tokens differ. Both are optional and default to 7 (the Stellar
-    /// standard) when `None` is passed, keeping pools initialized without
-    /// explicit decimals backward compatible.
-    pub fn initialize(
-        env: Env,
+    /// `reward_decimals` declares the reward-token precision. The stake-token
+    /// precision is queried from the token contract and is used when converting
+    /// between token base units and the vault's fixed seven-decimal shares.
+    /// The legacy `stake_decimals` argument is retained for interface
+    /// compatibility; it is not used as a substitute for the token query.
+    ///
+    /// # Authorization
+    /// `admin` must sign.
+    ///
+    /// # Errors
+    /// - `AlreadyInitialized`: the vault already has an admin, or the admin role was renounced.
+    /// - `InvalidAddress`: `admin` or `token` is this contract's own address.
+    /// - `RateTooHigh`: `reward_rate_bps` exceeds `MAX_RATE_BPS`.
+    ///
+    /// # Events
+    /// - `pool_initialized` (`events::pool_initialized`).
+    fn do_initialize(
+        env: &Env,
         admin: Address,
         token: Address,
+        reward_token: Option<Address>,
         reward_rate_bps: u32,
-        stake_decimals: Option<u32>,
+        _stake_decimals: Option<u32>,
         reward_decimals: Option<u32>,
     ) -> Result<(), VaultError> {
-        if env.storage().instance().has(&DataKey::Admin) {
+        if env.storage().instance().has(&DataKey::Admin) || admin::is_renounced(env) {
             return Err(VaultError::AlreadyInitialized);
         }
         admin.require_auth();
@@ -160,7 +237,7 @@ impl VaultContract {
         // Issue #72: validate reward rate.
         Self::validate_rate_bps(reward_rate_bps)?;
 
-        admin::set_admin(&env, &admin);
+        admin::set_admin(env, &admin);
         env.storage().instance().set(&DataKey::Token, &token);
         env.storage().instance().set(&DataKey::Paused, &false);
         // Store the original deployer address (write-once, never changes).
@@ -169,13 +246,11 @@ impl VaultContract {
             .instance()
             .set(&symbol_short!("deployer"), &admin);
         // By default, set the slash treasury to the admin address. Can be updated by admin later.
-        balance::set_slash_treasury(&env, &admin);
+        env.storage()
+            .instance()
+            .set(&DataKey::SlashTreasury, &admin);
         // Issue #117: record initialization ledger for pool_uptime_ledgers.
         balance::set_initialized_at_ledger(&env, env.ledger().sequence());
-
-        if reward_rate_bps > 0 {
-            balance::set_reward_rate_bps(&env, reward_rate_bps);
-        }
 
         // Persist token decimals so reward math can normalize across mismatched
         // precisions. Unspecified values fall back to the Stellar standard of 7.
@@ -184,12 +259,72 @@ impl VaultContract {
             stake_decimals.unwrap_or(balance::DEFAULT_TOKEN_DECIMALS),
         );
         balance::set_reward_decimals(
-            &env,
+            env,
             reward_decimals.unwrap_or(balance::DEFAULT_TOKEN_DECIMALS),
         );
 
-        events::pool_initialized(&env, &admin, &token, &token, reward_rate_bps);
+        let actual_reward_token = if let Some(ref rt) = reward_token {
+            if rt == &self_addr {
+                return Err(VaultError::InvalidAddress);
+            }
+            // Also verify reward token implements SEP-41 interface
+            let reward_client = token::Client::new(env, rt);
+            if reward_client.try_decimals().map_or(true, |res| res.is_err()) {
+                return Err(VaultError::InvalidTokenInterface);
+            }
+            balance::set_reward_token(env, rt);
+            rt.clone()
+        } else {
+            token.clone()
+        };
+
+        crate::reward_accumulator::init_accumulator(env);
+
+        events::pool_initialized(env, &admin, &token, &actual_reward_token, reward_rate_bps);
         Ok(())
+    }
+
+    /// Soroban constructor to initialize vault state atomically at deployment (Issue #737).
+    /// Prevents front-running of post-deploy initialization.
+    pub fn __constructor(
+        env: Env,
+        admin: Address,
+        token: Address,
+        reward_token: Option<Address>,
+        reward_rate_bps: Option<u32>,
+        stake_decimals: Option<u32>,
+        reward_decimals: Option<u32>,
+    ) -> Result<(), VaultError> {
+        Self::do_initialize(
+            &env,
+            admin,
+            token,
+            reward_token,
+            reward_rate_bps.unwrap_or(0),
+            stake_decimals,
+            reward_decimals,
+        )
+    }
+
+    /// Initializes the vault if not already initialized at deploy time (Issue #737).
+    /// Calling this on an already-deployed and initialized instance returns AlreadyInitialized error.
+    pub fn initialize(
+        env: Env,
+        admin: Address,
+        token: Address,
+        reward_rate_bps: u32,
+        _stake_decimals: Option<u32>,
+        reward_decimals: Option<u32>,
+    ) -> Result<(), VaultError> {
+        Self::do_initialize(
+            &env,
+            admin,
+            token,
+            None,
+            reward_rate_bps,
+            _stake_decimals,
+            reward_decimals,
+        )
     }
 
     /// Admin: serialize the full pool state for migrating to a new contract
@@ -231,219 +366,905 @@ impl VaultContract {
         );
         Ok(export)
     }
-
-    /// Re-initialize a *fresh, uninitialized* contract from a
-    /// `MigrationExport` (issue #203). Reverts with `AlreadyInitialized` if
-    /// this contract has already been initialized (via `initialize()` or a
-    /// prior `import_state()` call) — this is strictly a one-shot bootstrap,
-    /// not a merge/update operation.
+    /// Stakes `amount` of the pool's token on behalf of `user`, minting
+    /// shares proportional to the current share price. The first deposit is
+    /// scaled from the token's queried precision into the vault's fixed
+    /// seven-decimal share precision. Returns the number of shares minted.
     ///
-    /// Scope note: `MigrationExport` records each position's token `amount`
-    /// (via the existing `build_position` conversion), not its raw share
-    /// count, and doesn't carry the exporting contract's total_shares/
-    /// total_deposited ratio. Since this only ever runs against a brand-new
-    /// contract (total_shares = total_deposited = 0), imported positions are
-    /// seeded at 1:1 shares-to-amount parity — exactly matching what a fresh
-    /// `stake()` of that amount would produce on an empty pool. This is only
-    /// fully lossless if the exporting contract's own share ratio was also
-    /// 1:1 (e.g. no compounding/slashing ever changed it); a pool with a
-    /// drifted ratio would need the ratio itself included in the export to
-    /// migrate with full precision, which the issue's specified struct
-    /// doesn't carry.
-    pub fn import_state(
+    /// # Authorization
+    /// `user` must sign.
+    ///
+    /// # Errors
+    /// Errors returned directly by this function or its main helper; errors from deeper
+    /// helpers and token transfers can also propagate.
+    /// - `PoolShuttingDown`: the pool is sunsetting (no new deposits).
+    /// - `ZeroAmount`: `amount <= 0`.
+    /// - `NotInitialized`: no deposit token is configured.
+    /// - `ArithmeticError`: share/total overflow.
+    /// - Errors from the pool-seeded check, the unique-depositor cap and the token pull.
+    ///
+    /// # Events
+    /// Publishes no event itself. The activity-log, position-mirroring,
+    /// low-balance-alert and stake-hook helpers it calls may emit their own.
+    pub fn stake(env: Env, user: Address, amount: i128) -> Result<i128, VaultError> {
+        user.require_auth();
+        crate::address_blocklist::require_not_blocked(&env, &user)?;
+        // Issue #525: no new deposits once the pool is sunsetting. Checked
+        // before any state is written so a rejected deposit leaves nothing.
+        Self::require_no_sunset(&env)?;
+        if amount <= 0 {
+            return Err(VaultError::ZeroAmount);
+        }
+
+        // Issue #542: block public deposits until the admin has seeded the
+        // reward pool to the configured minimum. Admin seeding via
+        // `fund_reward_pool` never hits this path, so it can't deadlock.
+        crate::vault_extensions_542_545::require_pool_seeded(&env)?;
+
+        // Issue #568: enforce the unique-depositor cap before moving any tokens
+        // so a rejected first-time deposit leaves no state behind.
+        Self::register_depositor(&env, &user)?;
+
+        let token_addr: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Token)
+            .ok_or(VaultError::NotInitialized)?;
+        // Issue #512: credit what actually arrived, not the stated amount.
+        let amount = crate::transfer_safety::pull_tokens(&env, &token_addr, &user, amount)?;
+
+        // Issue #488: cap the user's total position, not just this deposit.
+        crate::max_deposit_cap::enforce(&env, &user, amount);
+
+        // Issue #1019: settle the global accumulator before minting shares so
+        // an empty-supply window is skipped (not credited to the next depositor).
+        crate::reward_accumulator::update_global_accumulator(&env)?;
+
+        let total_shares = balance::get_total_shares(&env);
+        let total_deposited = balance::get_total_deposited(&env);
+        let shares_minted = balance::amount_to_shares_with_decimals(
+            total_shares,
+            total_deposited,
+            amount,
+            balance::get_stake_decimals(&env),
+        )
+        .ok_or(VaultError::ArithmeticError)?;
+
+        // Issue #871: the first N unique depositors mint boosted shares while
+        // their launch bonus is live.
+        let shares_minted = crate::early_bird::record_and_bonus(&env, &user, shares_minted);
+        let current_shares = balance::get_shares(&env, &user);
+        balance::set_shares(&env, &user, current_shares.checked_add(shares_minted).ok_or(VaultError::ArithmeticError)?);
+        balance::set_total_shares(&env, total_shares.checked_add(shares_minted).ok_or(VaultError::ArithmeticError)?);
+        balance::set_total_deposited(&env, total_deposited.checked_add(amount).ok_or(VaultError::ArithmeticError)?);
+        if current_shares == 0 {
+            balance::register_staker(&env, &user);
+        }
+
+        // Issue #548: qualifying large deposits lock their minted shares.
+        crate::vault_extensions_546_549::maybe_lock_deposit(&env, &user, amount, shares_minted);
+
+        // Issue #453: trigger mirroring for followers
+        #[cfg(feature = "mirroring")]
+        crate::position_mirroring::maybe_mirror_action(&env, &user, symbol_short!("stake"), amount);
+
+        crate::activity_log::record(
+            &env,
+            &user,
+            crate::activity_log::ActivityKind::Deposit,
+            amount,
+            shares_minted,
+        );
+
+        // Issue #544: single-shot low-balance alert on state-changing calls.
+        crate::vault_extensions_542_545::check_and_emit_low_balance(&env);
+
+        // Issue #711: notify registered hooks once the stake is finalized.
+        crate::stake_hooks::notify(&env, &user, symbol_short!("stake"), amount);
+
+        // Issue #589: best-effort instance TTL bump on a high-traffic path.
+        crate::ttl_management::bump(&env);
+        // Extend this user's own position/checkpoint/settings entries so a
+        // dormant position isn't archived while the user is actively staking.
+        crate::user_ttl::bump_entries(&env, &user);
+
+        Ok(shares_minted)
+    }
+
+    /// Deposit tokens into the vault, optionally crediting a referrer on the
+    /// depositor's first-ever deposit.
+    ///
+    /// # Authorization
+    /// `user` must sign (enforced by [`Self::stake`]).
+    ///
+    /// # Errors
+    /// Errors returned directly by this function or its main helper; errors from deeper
+    /// helpers and token transfers can also propagate.
+    /// - `InvalidAddress`: `referrer` is `user`.
+    /// - `ArithmeticError`: deposit delta underflow.
+    /// - Every error from [`Self::stake`], and from paying the referral bonus on a
+    ///   first deposit.
+    ///
+    /// # Events
+    /// Those of [`Self::stake`], plus the referral-bonus event when a referrer is
+    /// credited on the depositor's first deposit.
+    pub fn deposit(
+        env: Env,
+        user: Address,
+        amount: i128,
+        referrer: Option<Address>,
+    ) -> Result<i128, VaultError> {
+        if referrer.as_ref().is_some_and(|address| address == &user) {
+            return Err(VaultError::InvalidAddress);
+        }
+        // A plain deposit (no referrer) is never affected by the flag.
+        if referrer.is_some()
+            && !crate::feature_flags::is_enabled(&env, crate::feature_flags::Feature::Referrals)
+        {
+            return Err(VaultError::FeatureDisabled);
+        }
+        let is_first_deposit = !balance::get_all_stakers(&env)
+            .iter()
+            .any(|staker| &staker == &user);
+        let total_before = balance::get_total_deposited(&env);
+        let shares_minted = Self::stake(env.clone(), user.clone(), amount)?;
+
+        if is_first_deposit {
+            if let Some(referrer) = referrer {
+                let deposit_amount = balance::get_total_deposited(&env)
+                    .checked_sub(total_before)
+                    .ok_or(VaultError::ArithmeticError)?;
+                Self::pay_referral_bonus(&env, &referrer, &user, deposit_amount)?;
+            }
+        }
+
+        Ok(shares_minted)
+    }
+
+    /// Deposit on behalf of `owner` using `spender`'s token allowance, and
+    /// credit the minted shares to `receiver` (issue #874).
+    ///
+    /// This is the aggregator/custodian path: `spender` never needs custody of
+    /// the owner's tokens, only an allowance to the vault. Shares, the
+    /// per-user deposit cap and the unique-depositor cap all apply to
+    /// `receiver`, because that is the address that owns the new position.
+    ///
+    /// # Authorization
+    /// `spender` must sign. `owner` and `receiver` do not; the token contract
+    /// enforces `owner`'s allowance to `spender`.
+    ///
+    /// # Errors
+    /// - `ZeroAmount`: `amount <= 0`, or the token delivered nothing.
+    /// - `PoolShuttingDown`: the pool is sunsetting or withdraw-only.
+    /// - `NotInitialized`: no deposit token is configured.
+    /// - `DepositorCapReached`: `receiver` would exceed the unique-depositor cap.
+    /// - Token errors when the allowance is insufficient or the transfer fails.
+    /// - `DepositCapExceeded`: `receiver`'s position would exceed the cap.
+    /// - `ArithmeticError`: share/total overflow or a short-delivery underflow.
+    ///
+    /// # Events
+    /// `dep_from` with `(spender, owner)` as topics and
+    /// `(receiver, amount_received, shares_minted)` as data.
+    pub fn deposit_from(
+        env: Env,
+        spender: Address,
+        owner: Address,
+        amount: i128,
+        receiver: Address,
+    ) -> Result<i128, VaultError> {
+        spender.require_auth();
+        Self::require_no_sunset(&env)?;
+        if amount <= 0 {
+            return Err(VaultError::ZeroAmount);
+        }
+
+        // Issue #542: same reward-seed gate as `stake`.
+        crate::vault_extensions_542_545::require_pool_seeded(&env)?;
+        // Issue #568: shares land at `receiver`, so the depositor cap applies
+        // to `receiver`, not to `spender` or `owner`.
+        Self::register_depositor(&env, &receiver)?;
+
+        let token_addr = Self::token_address(&env)?;
+        let received = crate::transfer_safety::pull_tokens_from(
+            &env,
+            &token_addr,
+            &spender,
+            &owner,
+            amount,
+        )?;
+
+        // Issue #488: cap the receiver's total position, not just this deposit.
+        crate::max_deposit_cap::enforce(&env, &receiver, received);
+
+        let total_shares = balance::get_total_shares(&env);
+        let total_deposited = balance::get_total_deposited(&env);
+        let shares_minted = balance::amount_to_shares_with_decimals(
+            total_shares,
+            total_deposited,
+            received,
+            balance::get_stake_decimals(&env),
+        )
+        .ok_or(VaultError::ArithmeticError)?;
+
+        // Issue #871: the launch bonus is credited to the receiving position.
+        let shares_minted = crate::early_bird::record_and_bonus(&env, &receiver, shares_minted);
+
+        let current_shares = balance::get_shares(&env, &receiver);
+        balance::set_shares(
+            &env,
+            &receiver,
+            current_shares
+                .checked_add(shares_minted)
+                .ok_or(VaultError::ArithmeticError)?,
+        );
+        balance::set_total_shares(
+            &env,
+            total_shares
+                .checked_add(shares_minted)
+                .ok_or(VaultError::ArithmeticError)?,
+        );
+        balance::set_total_deposited(
+            &env,
+            total_deposited
+                .checked_add(received)
+                .ok_or(VaultError::ArithmeticError)?,
+        );
+        if current_shares == 0 {
+            balance::register_staker(&env, &receiver);
+        }
+
+        crate::vault_extensions_546_549::maybe_lock_deposit(
+            &env,
+            &receiver,
+            received,
+            shares_minted,
+        );
+        #[cfg(feature = "mirroring")]
+        crate::position_mirroring::maybe_mirror_action(
+            &env,
+            &receiver,
+            symbol_short!("stake"),
+            received,
+        );
+        crate::activity_log::record(
+            &env,
+            &receiver,
+            crate::activity_log::ActivityKind::Deposit,
+            received,
+            shares_minted,
+        );
+        crate::vault_extensions_542_545::check_and_emit_low_balance(&env);
+        crate::stake_hooks::notify(&env, &receiver, symbol_short!("stake"), received);
+        crate::ttl_management::bump(&env);
+        crate::user_ttl::bump_entries(&env, &receiver);
+
+        env.events().publish(
+            (symbol_short!("dep_from"), spender, owner),
+            (receiver, received, shares_minted),
+        );
+
+        Ok(shares_minted)
+    }
+
+    /// Enable an existing or former staker to refer new depositors.
+    pub fn register_referrer(env: Env, user: Address) -> Result<(), VaultError> {
+        user.require_auth();
+        if !crate::feature_flags::is_enabled(&env, crate::feature_flags::Feature::Referrals) {
+            return Err(VaultError::FeatureDisabled);
+        }
+        let has_position_history = balance::get_shares(&env, &user) > 0
+            || balance::get_all_stakers(&env)
+                .iter()
+                .any(|staker| &staker == &user);
+        if !has_position_history {
+            return Err(VaultError::PositionNotFound);
+        }
+
+        let mut registry = balance::get_referral_registry(&env);
+        if !registry.iter().any(|referrer| referrer == user) {
+            registry.push_back(user);
+            balance::set_referral_registry(&env, &registry);
+        }
+        Ok(())
+    }
+
+    /// Admin: configure referral rewards in basis points of the first deposit.
+    #[cfg(feature = "referrals")]
+    pub fn set_referral_bonus_bps(
         env: Env,
         admin_addr: Address,
-        export: MigrationExport,
-    ) -> Result<(), VaultExtError> {
-        if env.storage().instance().has(&DataKey::Admin) {
-            return Err(VaultExtError::AlreadyInitialized);
-        }
-        if admin_addr != export.admin {
-            return Err(VaultError::Unauthorized.into());
-        }
+        referrer_bps: u32,
+        referee_bps: u32,
+    ) -> Result<(), VaultError> {
         admin_addr.require_auth();
-
-        admin::set_admin(&env, &export.admin);
+        if admin_addr != admin::get_admin(&env)? {
+            return Err(VaultError::Unauthorized);
+        }
+        if referrer_bps > crate::constants::BPS_DENOMINATOR_U32 || referee_bps > crate::constants::BPS_DENOMINATOR_U32 {
+            return Err(VaultError::InvalidRate);
+        }
         env.storage()
             .instance()
-            .set(&DataKey::Token, &export.stake_token);
+            .set(&symbol_short!("ref_rb"), &referrer_bps);
         env.storage()
             .instance()
-            .set(&DataKey::Paused, &export.paused);
-        balance::set_slash_treasury(&env, &export.admin);
-        balance::set_initialized_at_ledger(&env, env.ledger().sequence());
-        if export.reward_token != export.stake_token {
-            balance::set_reward_token(&env, &export.reward_token);
+            .set(&symbol_short!("ref_fb"), &referee_bps);
+        Ok(())
+    }
+
+    /// Admin-only: replace this contract's Wasm with the already-uploaded `new_wasm_hash`.
+    ///
+    /// # Authorization
+    /// `admin` must equal the stored admin **and** sign.
+    ///
+    /// Disabled once an upgrader is configured (`set_upgrader`): upgrades must
+    /// then go through `queue_upgrade` / `execute_upgrade`, which enforce a delay.
+    ///
+    /// # Errors
+    /// - `NotInitialized`: no admin is stored.
+    /// - `Unauthorized`: `admin` is not the stored admin, or an upgrader is configured.
+    ///
+    /// # Events
+    /// - Topic `("upgrade",)` with data `(admin, new_wasm_hash, ledger_sequence)`.
+    pub fn upgrade_wasm(env: Env, admin: Address, new_wasm_hash: soroban_sdk::BytesN<32>) -> Result<(), VaultError> {
+        if admin != admin::get_admin(&env)? {
+            return Err(VaultError::Unauthorized);
         }
-        if export.reward_rate_bps > 0 {
-            balance::set_reward_rate_bps(&env, export.reward_rate_bps);
+        if crate::upgrade_queue::get_upgrader(&env).is_some() {
+            return Err(VaultError::Unauthorized);
         }
+        admin.require_auth();
+        env.deployer().update_current_contract_wasm(new_wasm_hash.clone());
+        env.events().publish((symbol_short!("upgrade"),), (admin, new_wasm_hash, env.ledger().sequence()));
+        Ok(())
+    }
 
-        let mut total_shares: i128 = 0;
-        let mut total_deposited: i128 = 0;
-        let mut all_stakers: Vec<Address> = Vec::new(&env);
-        let _current_ledger = env.ledger().sequence();
+    /// Admin: set the base reward APR in basis points, cancelling any active
+    /// rate ramp. Every accepted update is appended to the on-chain changelog
+    /// returned by [`Self::get_rate_history`].
+    ///
+    /// # Authorization
+    /// The stored admin must sign.
+    ///
+    /// # Errors
+    /// - `NotInitialized`: no admin is stored.
+    /// - `RateTooHigh`: `rate_bps` exceeds `MAX_RATE_BPS`.
+    ///
+    /// # Events
+    /// None. The change is recorded in the on-chain rate history instead.
+    pub fn set_reward_rate_bps(env: Env, rate_bps: u32) -> Result<(), VaultError> {
+        admin::require_admin(&env)?;
+        Self::validate_rate_bps(rate_bps)?;
+        crate::vault_extensions_538_541::clear_rate_ramp(&env);
+        // Issue #650: Settle rewards under current rate before changing rate
+        crate::reward_accumulator::update_global_accumulator(&env)?;
+        let old_rate = balance::get_reward_rate_bps(&env);
+        balance::set_reward_rate_bps(&env, rate_bps);
+        balance::record_rate_change(&env, old_rate, rate_bps);
+        crate::ttl_management::bump(&env);
+        Ok(())
+    }
 
-        for (staker, position) in export.all_positions.iter() {
-            balance::set_shares(&env, &staker, position.amount);
-            env.storage().persistent().set(
-                &DataKey::StakedAtLedger(staker.clone()),
-                &position.staked_at_ledger,
-            );
-            balance::set_last_claim_ledger(&env, &staker, position.last_claim_ledger);
-            env.storage().persistent().set(
-                &DataKey::FirstStakedAt(staker.clone()),
-                &position.staked_at_ledger,
-            );
-            total_shares += position.amount;
-            total_deposited += position.amount;
-            all_stakers.push_back(staker);
+    /// Read-only: Returns the global reward-per-share accumulator index scaled by 1e12 (Issue #650).
+    pub fn get_global_reward_per_share(env: Env) -> i128 {
+        crate::reward_accumulator::get_global_reward_per_share(&env)
+    }
+
+    /// Read-only: Returns a user's checkpointed accumulator index (Issue #650).
+    pub fn get_user_reward_checkpoint(env: Env, user: Address) -> i128 {
+        crate::reward_accumulator::get_user_checkpoint(&env, &user)
+    }
+
+    /// Pause all deposits and withdrawals (admin only).
+    pub fn pause(env: Env) -> Result<(), VaultError> {
+        admin::require_admin(&env)?;
+        // Issue #107: stopped contracts cannot be re-paused or unpaused.
+        Self::require_not_stopped(&env)?;
+        env.storage().instance().set(&DataKey::Paused, &true);
+        let admin = admin::get_admin(&env)?;
+        events::paused(&env, &admin);
+        events::admin_action_pause(&env, &admin);
+        balance::increment_admin_action_count(&env);
+        Self::append_changelog(&env, &admin, String::from_str(&env, "paused"), 0, 1);
+        Ok(())
+    }
+
+    /// Resume deposits and withdrawals after a pause (admin only).
+    pub fn unpause(env: Env) -> Result<(), VaultError> {
+        admin::require_admin(&env)?;
+        // Issue #107: stopped contracts cannot be re-paused or unpaused.
+        Self::require_not_stopped(&env)?;
+        env.storage().instance().set(&DataKey::Paused, &false);
+        let admin = admin::get_admin(&env)?;
+        events::unpaused(&env, &admin);
+        events::admin_action_unpause(&env, &admin);
+        balance::increment_admin_action_count(&env);
+        Self::append_changelog(&env, &admin, String::from_str(&env, "unpaused"), 1, 0);
+        Ok(())
+    }
+
+    /// Read-only: the on-chain log of reward-rate changes, oldest entry first
+    /// (issue #522). At most `MAX_RATE_HISTORY_ENTRIES` entries are retained;
+    /// further changes evict the oldest entry. Empty before the first change.
+    pub fn get_rate_history(env: Env) -> Vec<RateChange> {
+        balance::get_rate_history(&env)
+    }
+
+    /// Sets or replaces the secondary emergency admin address.
+    pub fn set_emergency_admin(
+        env: Env,
+        admin_addr: Address,
+        new_emergency_admin: Address,
+    ) -> Result<(), VaultError> {
+        admin_addr.require_auth();
+        let primary_admin = admin::get_admin(&env)?;
+        if admin_addr != primary_admin {
+            return Err(VaultError::Unauthorized);
         }
+        env.storage()
+            .instance()
+            .set(&symbol_short!("emg_adm"), &new_emergency_admin);
+        env.events()
+            .publish((symbol_short!("emer_set"),), new_emergency_admin);
+        Ok(())
+    }
 
-        balance::set_total_shares(&env, total_shares);
-        balance::set_total_deposited(&env, total_deposited);
-        balance::set_total_stakers(&env, all_stakers.len());
-        balance::set_all_stakers(&env, &all_stakers);
-        Self::maybe_activate_rewards(&env);
-
-        events::pool_initialized(
+    /// Admin: serialize the full pool state for migrating to a new contract
+    /// instance (issue #203).
+    pub fn export_state(env: Env, admin_addr: Address) -> Result<MigrationExport, VaultError> {
+        admin_addr.require_auth();
+        admin::require_admin(&env)?;
+        let old_admin = admin::get_admin(&env)?;
+        admin::set_admin(&env, &new_admin);
+        events::admin_changed(&env, &old_admin, &new_admin);
+        events::admin_action_transfer_admin(&env, &old_admin, &new_admin);
+        balance::increment_admin_action_count(&env);
+        Self::append_changelog(
             &env,
-            &export.admin,
-            &export.stake_token,
-            &export.reward_token,
-            export.reward_rate_bps,
+            &old_admin,
+            String::from_str(&env, "admin_transferred"),
+            0,
+            0,
         );
         Ok(())
     }
 
-    /// Deposit `amount` of the vault token. Returns shares minted to caller.
-    pub fn deposit(env: Env, depositor: Address, amount: i128) -> Result<i128, VaultError> {
-        Self::do_stake(&env, &depositor, amount)
-    }
-
-    /// Stake `amount` of the vault token. This is an alias for `deposit`.
-    pub fn stake(env: Env, staker: Address, amount: i128) -> Result<i128, VaultError> {
-        Self::do_stake(&env, &staker, amount)
-    }
-
-    /// Withdraw by burning `shares`. Returns underlying token amount returned.
-    pub fn withdraw(env: Env, withdrawer: Address, shares: i128) -> Result<i128, VaultError> {
-        Self::do_unstake(&env, &withdrawer, shares)
-    }
-
-    /// Unstake by burning `shares`. This is an alias for `withdraw`.
-    pub fn unstake(env: Env, staker: Address, shares: i128) -> Result<i128, VaultError> {
-        Self::do_unstake(&env, &staker, shares)
-    }
-
-    /// Convenience function to fully exit a staking position in one call.
-    ///
-    /// Reads the caller's entire share balance and unstakes it, auto-claiming
-    /// any pending rewards first (same behaviour as `unstake`).
-    /// Returns the total token amount returned to the user.
-    /// Reverts with `PositionNotFound` when the user has no active position.
-    pub fn unstake_all(env: Env, user: Address) -> Result<i128, VaultError> {
-        let shares = balance::get_shares(&env, &user);
-        if shares == 0 {
-            return Err(VaultError::PositionNotFound);
-        }
-        Self::do_unstake(&env, &user, shares)
-    }
-
-    /// Split `split_amount` off the caller's primary position into a second,
-    /// independently-tracked position (issue #209).
-    ///
-    /// Scope note: this contract's existing storage model (`ShareBalance`,
-    /// `StakedAtLedger`, `LastClaimLedger`, all keyed directly by `Address`)
-    /// supports exactly one position per user throughout the whole contract
-    /// (stake/unstake/claim/leaderboard/NFT receipts/etc.) — the issue's own
-    /// notes acknowledge this function "introduces" multi-position storage.
-    /// Migrating every one of those call sites to a `Vec<StakePosition>`
-    /// model is a large, invasive change with wide blast radius across an
-    /// already-large contract; attempting it wholesale here would risk
-    /// silently breaking the many existing features layered on the
-    /// single-position assumption. Implemented additively instead: the
-    /// primary position keeps living in the existing storage exactly as
-    /// before (and keeps working with every existing entrypoint), and the
-    /// split-out amount is tracked in a new, separate `SplitPositions(user)`
-    /// list. This satisfies the function's actual behavioural requirements
-    /// (two independently-tracked positions, correct validation, settled
-    /// rewards, preserved lock ledger, correct event) without touching the
-    /// rest of the contract.
-    ///
-    /// Pending rewards on the primary position are settled first (so no
-    /// reward is double-counted or lost across the split), then both the
-    /// reduced primary position and the new split-off position have their
-    /// `last_claim_ledger` reset to the current ledger.
-    pub fn position_split(
-        env: Env,
-        user: Address,
-        split_amount: i128,
-    ) -> Result<(), VaultExtError> {
-        user.require_auth();
-
-        let current_shares = balance::get_shares(&env, &user);
-        if split_amount <= 0 || split_amount >= current_shares {
-            return Err(VaultExtError::InvalidSplitAmount);
-        }
-
-        // Settle pending rewards on the existing (pre-split) position first.
-        Self::do_claim(&env, &user)?;
-
-        let staked_at_ledger = env
-            .storage()
-            .persistent()
-            .get::<_, u32>(&DataKey::StakedAtLedger(user.clone()))
-            .unwrap_or(0);
-        let current_ledger = env.ledger().sequence();
-
-        // Shrink the primary position.
-        let remaining = current_shares - split_amount;
-        balance::set_shares(&env, &user, remaining);
-        balance::set_last_claim_ledger(&env, &user, current_ledger);
-
-        // Record the split-off amount as a new position. Both positions
-        // inherit the original staked_at_ledger, preserving lock status.
-        let mut split_positions = balance::get_split_positions(&env, &user);
-        split_positions.push_back(StakePosition {
-            amount: split_amount,
-            staked_at_ledger,
-            last_claim_ledger: current_ledger,
-        });
-        balance::set_split_positions(&env, &user, &split_positions);
-
-        events::position_split(&env, &user, current_shares, split_amount);
+    /// Admin: set the address that receives slashed tokens. Defaults to admin at initialize.
+    pub fn set_slash_treasury(env: Env, treasury: Address) -> Result<(), VaultError> {
+        admin::require_admin(&env)?;
+        env.storage()
+            .instance()
+            .set(&DataKey::SlashTreasury, &treasury);
         Ok(())
     }
 
-    /// Read-only: the caller's additional positions created via
-    /// `position_split()`. Does not include the primary position — combine
-    /// with `shares_of(user)` / `get_position(user)` for the full picture.
-    pub fn get_split_positions(env: Env, user: Address) -> Vec<StakePosition> {
-        balance::get_split_positions(&env, &user)
+    /// Admin: enable or disable staking whitelist. When enabled, only whitelisted addresses may call stake/stake_for.
+    pub fn set_whitelist_enabled(env: Env, enabled: bool) -> Result<(), VaultError> {
+        admin::require_admin(&env)?;
+        env.storage()
+            .instance()
+            .set(&DataKey::WhitelistEnabled, &enabled);
+        Ok(())
+    }
+
+    /// Revokes the current emergency admin address.
+    pub fn revoke_emergency_admin(env: Env, admin_addr: Address) -> Result<(), VaultError> {
+        admin_addr.require_auth();
+        let primary_admin = admin::get_admin(&env)?;
+        if admin_addr != primary_admin {
+            return Err(VaultError::Unauthorized);
+        }
+        if env.storage().instance().has(&symbol_short!("emg_adm")) {
+            env.storage().instance().remove(&symbol_short!("emg_adm"));
+            env.events().publish((symbol_short!("emer_rvk"),), ());
+        }
+        Ok(())
+    }
+
+    /// Admin: remove address from whitelist
+    pub fn remove_from_whitelist(env: Env, user: Address) -> Result<(), VaultError> {
+        admin::require_admin(&env)?;
+        env.storage()
+            .persistent()
+            .remove(&DataKey::Whitelisted(user));
+        Ok(())
+    }
+
+    /// Break-glass exit available only while the vault is paused.
+    ///
+    /// Returns principal only, burns the user's full share balance, and
+    /// permanently forfeits all accrued rewards. This intentionally bypasses
+    /// withdrawal fees, queues, reward claims, and routine exit accounting.
+    /// It is an emergency mechanism, not a routine withdrawal path.
+    ///
+    /// # Authorization
+    /// `user` must sign.
+    ///
+    /// # Errors
+    /// - `VaultPaused`: returned when the vault is **not** paused (this path only
+    ///   works while paused).
+    /// - `PositionNotFound`: `user` holds no shares.
+    /// - `NotInitialized`: no deposit token is configured.
+    /// - `ArithmeticError`: share-to-amount conversion overflow.
+    ///
+    /// # Events
+    /// - `emergency_withdrawal` (`events::emergency_withdrawal`) with the amount
+    ///   returned and the rewards forfeited.
+    pub fn emergency_withdraw(env: Env, user: Address) -> Result<i128, VaultError> {
+        user.require_auth();
+        // Minimal-footprint exit (issue #1020): read only the pool mode, the
+        // user's position, and core counters. Do not touch optional subsystems
+        // (scheduled unpause, hooks, oracles, strategies, routers, governance)
+        // so a failure there can never block the guaranteed exit.
+        if !Self::paused(&env) {
+            return Err(VaultError::VaultPaused);
+        }
+
+        let shares = balance::get_shares(&env, &user);
+        if shares <= 0 {
+            return Err(VaultError::PositionNotFound);
+        }
+
+        let total_shares = balance::get_total_shares(&env);
+        let total_deposited = balance::get_total_deposited(&env);
+        let amount_returned = balance::shares_to_amount(total_shares, total_deposited, shares)
+            .ok_or(VaultError::ArithmeticError)?;
+        let rewards_forfeited = balance::get_accrued_reward(&env, &user);
+        let token_addr = Self::token_address(&env)?;
+
+        token::Client::new(&env, &token_addr).transfer(
+            &env.current_contract_address(),
+            &user,
+            &amount_returned,
+        );
+        balance::set_shares(&env, &user, 0);
+        balance::set_total_shares(&env, total_shares - shares);
+        balance::set_total_deposited(&env, total_deposited - amount_returned);
+        balance::set_accrued_reward(&env, &user, 0);
+        env.storage()
+            .persistent()
+            .remove(&DataKey::StakedAtLedger(user.clone()));
+        events::emergency_withdrawal(
+            &env,
+            &user,
+            amount_returned,
+            rewards_forfeited,
+            env.ledger().sequence(),
+        );
+        Ok(amount_returned)
+    }
+
+    /// Unstake by burning `shares`. This is an alias for `withdraw`.
+    ///
+    /// Rejects the unstake with `BelowMinimumUnstake` when an admin-configured
+    /// minimum unstake amount is active and `shares` is below it, unless this
+    /// is a full position exit (issue #441). Rejects with
+    /// `WithdrawalLimitExceeded` when it would push the staker's cumulative
+    /// withdrawals over the admin-configured rolling 24h per-user cap
+    /// (issue #554).
+    ///
+    /// # Authorization
+    /// `staker` must sign (enforced in the internal unstake path).
+    ///
+    /// # Errors
+    /// Errors returned directly by this function or its main helper; errors from deeper
+    /// helpers and token transfers can also propagate.
+    /// - `BelowMinimumUnstake`: below the configured minimum (partial exits only).
+    /// - `WithdrawalLimitExceeded`: exceeds the rolling 24h per-user cap.
+    /// - Every unstake-path error listed on [`Self::withdraw`].
+    ///
+    /// # Events
+    /// Same as [`Self::withdraw`].
+    pub fn unstake(env: Env, staker: Address, shares: i128) -> Result<i128, VaultError> {
+        let position_amount = balance::get_shares(&env, &staker);
+        crate::minimum_unstake_amount::enforce_min_unstake(&env, shares, position_amount)?;
+        crate::daily_withdrawal_limit::enforce_and_record(
+            &env,
+            &staker,
+            Self::projected_unstake_amount(&env, shares)?,
+        )?;
+        Self::do_unstake(&env, &staker, shares)
+    }
+
+    /// Admin: set the unbonding cooldown period in ledgers. 0 disables cooldown (instant unstake allowed).
+    pub fn set_cooldown_period(env: Env, ledgers: u32) -> Result<(), VaultError> {
+        admin::require_admin(&env)?;
+        env.storage()
+            .instance()
+            .set(&DataKey::CooldownPeriod, &ledgers);
+        Ok(())
+    }
+
+    /// Exit the whole position in one atomic call: settle and pay all pending
+    /// rewards, then burn every share and pay the principal to `recipient`.
+    ///
+    /// The principal leg is the standard unstake path (`do_unstake_to`), so the
+    /// usual unstake fee applies, along with every waiver that path already
+    /// has (withdraw-only mode, sunset, rage-quit window), plus the lock-up
+    /// penalty, cooldown rule and daily withdrawal cap. Rewards are paid to
+    /// `user` (net of the usual claim fee); only the principal goes to
+    /// `recipient`. If any step fails the whole call reverts, so a position is
+    /// never left half-exited.
+    ///
+    /// A blocked user (`address_blocklist`) still recovers their principal, but
+    /// to their own address only, and their rewards stay accrued rather than
+    /// being paid.
+    ///
+    /// Returns `(principal, reward)`: the principal actually paid to
+    /// `recipient` (after any penalty and fee) and the reward paid to `user`.
+    ///
+    /// # Authorization
+    /// `user` must sign.
+    ///
+    /// # Errors
+    /// - `PositionNotFound`: `user` has no shares.
+    /// - `Unauthorized`: re-entrant call.
+    /// - `AddressBlocked`: the recipient is blocked, or `user` is blocked and
+    ///   `recipient` is not `user`.
+    /// - `DestinationNotAllowed`: `user` has a withdrawal allowlist in force and
+    ///   `recipient`, or `user` (who receives the rewards), is not on it.
+    /// - `WithdrawalLimitExceeded`: exceeds the rolling 24h per-user cap.
+    /// - Every claim-path and unstake-path error (`UseCooldownFlow`,
+    ///   `InsufficientRewardPool`, `ArithmeticError`, ...).
+    ///
+    /// # Events
+    /// - `pos_exit` (`events::position_exited`) with `(principal, reward, fee,
+    ///   recipient, ledger)`, in addition to the claim/withdraw/position_closed
+    ///   events of the underlying steps.
+    pub fn exit(env: Env, user: Address, recipient: Address) -> Result<(i128, i128), VaultError> {
+        let _guard = ReentrancyGuard::new(&env)?;
+        user.require_auth();
+
+        let shares = balance::get_shares(&env, &user);
+        if shares <= 0 {
+            return Err(VaultError::PositionNotFound);
+        }
+        crate::address_blocklist::require_withdrawal_allowed(&env, &user, &recipient)?;
+        crate::daily_withdrawal_limit::enforce_and_record(
+            &env,
+            &user,
+            Self::projected_unstake_amount(&env, shares)?,
+        )?;
+
+        // Rewards first, so they are settled before the shares are burned. A
+        // blocked user is never paid; their rewards stay accrued.
+        let reward = if crate::address_blocklist::is_blocked(&env, &user) {
+            0
+        } else {
+            crate::withdrawal_allowlist::require_destination_allowed(&env, &user, &user)?;
+            Self::do_claim(&env, &user)?
+        };
+
+        let fees_before = balance::get_protocol_fee_collected(&env);
+        let principal = Self::do_unstake_to(&env, &user, shares, &recipient)?;
+        let fee = balance::get_protocol_fee_collected(&env) - fees_before;
+
+        events::position_exited(&env, &user, &recipient, principal, reward, fee);
+        Ok((principal, reward))
+    }
+
+    /// Execute unstake after cooldown has passed. Transfers the pending unbonded amount to the user.
+    pub fn execute_unstake(env: Env, user: Address) -> Result<i128, VaultError> {
+        user.require_auth();
+        let cooldown: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::CooldownPeriod)
+            .unwrap_or(0);
+        let pos_opt: Option<UnbondingPosition> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::UnbondingPosition(user.clone()));
+        let pos = match pos_opt {
+            Some(p) => p,
+            None => return Err(VaultError::PositionNotFound),
+        };
+        let current_ledger = env.ledger().sequence();
+        if cooldown > 0 {
+            let ready_ledger = pos.unbonding_since.saturating_add(cooldown);
+            if current_ledger < ready_ledger {
+                return Err(VaultError::UseCooldownFlow);
+            }
+        }
+
+        // transfer tokens to user and remove unbonding record
+        let token_addr: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Token)
+            .ok_or(VaultError::NotInitialized)?;
+        let token_client = token::Client::new(&env, &token_addr);
+        token_client.transfer(&env.current_contract_address(), &user, &pos.amount);
+
+        env.storage()
+            .persistent()
+            .remove(&DataKey::UnbondingPosition(user.clone()));
+
+        Ok(pos.amount)
+    }
+
+    pub fn get_mev_protection_threshold(env: Env) -> i128 {
+        crate::mev_claim_protection::get_mev_protection_threshold(&env)
+    }
+
+    /// Read-only: get pending unbonding position for a user
+    pub fn pending_unbonding(
+        env: Env,
+        user: Address,
+    ) -> Result<Option<UnbondingPosition>, VaultError> {
+        let pos_opt: Option<UnbondingPosition> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::UnbondingPosition(user.clone()));
+        Ok(pos_opt)
+    }
+
+    pub fn execute_pending_claim(env: Env, user: Address) -> Result<i128, VaultError> {
+        crate::mev_claim_protection::execute_pending_claim(&env, &user)
+    }
+
+    pub fn cancel_pending_claim(env: Env, user: Address) -> Result<(), VaultError> {
+        crate::mev_claim_protection::cancel_pending_claim(&env, &user)
     }
 
     /// Claim accumulated staking rewards without changing the staked position.
     ///
-    /// Accrues any pending rewards up to the current ledger, then transfers the
-    /// full accrued balance to `staker`. If an admin-configured claim cap is
-    /// active the payout is limited to whatever headroom remains in the current
-    /// window; the remainder stays accrued and can be claimed in the next window.
+    /// Large claims are queued when MEV protection is enabled and the accrued
+    /// reward meets or exceeds the configured threshold.
     ///
-    /// Returns the token amount transferred. Returns 0 if there is nothing to claim.
+    /// # Authorization
+    /// `staker` must sign.
+    ///
+    /// # Errors
+    /// Errors returned directly by this function or its main helper; errors from deeper
+    /// helpers and token transfers can also propagate.
+    /// - `Unauthorized`: re-entrant call (reentrancy guard).
+    /// - Errors from the MEV large-claim queue check.
+    /// - From the claim path: `InsufficientRewardPool`, `EpochModeConflict`,
+    ///   `VestingQueueFull`, `ArithmeticError`.
+    ///
+    /// Note: the per-claim rate-limit hook (`check_claim_rate_limit`) is currently a
+    /// no-op, so no rate-limit error is raised.
+    ///
+    /// # Events
+    /// - `claimed` (`events::claimed`) on a paid claim.
+    /// - `escrow_released` when escrowed rewards are released.
+    /// - None when the claim is queued by MEV protection (returns `0`).
     pub fn claim(env: Env, staker: Address) -> Result<i128, VaultError> {
+        let _guard = ReentrancyGuard::new(&env)?;
         staker.require_auth();
-        // Issue #201: rate limit applies to explicit claim() calls only —
+        // Blocked addresses cannot be paid; their rewards stay accrued.
+        crate::address_blocklist::require_not_blocked(&env, &staker)?;
+        // Rewards are paid to `staker`, so that address must be on their allowlist.
+        crate::withdrawal_allowlist::require_destination_allowed(&env, &staker, &staker)?;
+        // Issue #707: an owner claim counts as an interaction.
+        beneficiary_inheritance::touch(&env, &staker);
+        // Issue #201: rate limit applies to explicit claim() calls only ΓÇö
         // not to the internal do_claim() invoked by stake_and_claim() or
         // NFT-transfer-with-rewards flows, which have their own callers'
         // auth/rate semantics and shouldn't be collaterally throttled by a
         // limit meant for standalone claim spam.
         Self::check_claim_rate_limit(&env, &staker);
+        if crate::mev_claim_protection::maybe_queue_large_claim(&env, &staker)? {
+            balance::set_last_claim_action_ledger(&env, &staker, env.ledger().sequence());
+            return Ok(0);
+        }
         let result = Self::do_claim(&env, &staker);
         if result.is_ok() {
             balance::set_last_claim_action_ledger(&env, &staker, env.ledger().sequence());
         }
         result
+    }
+
+    /// Claim `amount` of the pending reward instead of the whole balance,
+    /// paid in the configured reward token (issue #524) and leaving the rest
+    /// of the position's reward pending for a later claim.
+    ///
+    /// `amount` is the *gross* amount taken off the pending balance: the same
+    /// stake-funded bug-bounty contribution and claim fee that `claim`
+    /// deducts are applied to it, and the net remainder is what reaches the
+    /// staker (and is what this call returns), exactly as in `do_claim`.
+    ///
+    /// Reverts with `ZeroAmount` for a non-positive amount, and with
+    /// `InsufficientRewardPool` when `amount` exceeds what has accrued.
+    /// (`VaultError` sits at Soroban's 50-variant cap, so the over-claim case
+    /// reuses that existing slot rather than adding a new variant.)
+    ///
+    /// Returns 0 without touching state while peg protection halts emissions,
+    /// and applies the same standalone-claim rate limit as `claim`. Unlike
+    /// `claim` it is never routed through the MEV large-claim queue: a partial
+    /// claim is a deliberate, bounded withdrawal rather than a large one.
+    ///
+    /// # Authorization
+    /// `staker` must sign.
+    ///
+    /// # Errors
+    /// Errors returned directly by this function or its main helper; errors from deeper
+    /// helpers and token transfers can also propagate.
+    /// - `Unauthorized`: re-entrant call (reentrancy guard).
+    /// - `ZeroAmount`: `amount <= 0`.
+    /// - `InsufficientRewardPool`: `amount` exceeds the pending reward.
+    /// - `ArithmeticError`: overflow updating reward totals.
+    /// - Errors from the claim fee and reward-token lookup.
+    ///
+    /// # Events
+    /// - `claimed` (`events::claimed`) for the net payout.
+    pub fn claim_partial(env: Env, staker: Address, amount: i128) -> Result<i128, VaultError> {
+        let _guard = ReentrancyGuard::new(&env)?;
+        staker.require_auth();
+        crate::address_blocklist::require_not_blocked(&env, &staker)?;
+        crate::withdrawal_allowlist::require_destination_allowed(&env, &staker, &staker)?;
+        // Issue #707: an owner claim counts as an interaction.
+        beneficiary_inheritance::touch(&env, &staker);
+        Self::check_claim_rate_limit(&env, &staker);
+        if amount <= 0 {
+            return Err(VaultError::ZeroAmount);
+        }
+        if crate::peg_stabilization::emissions_halted(&env) {
+            return Ok(0);
+        }
+
+        let pending = balance::get_accrued_reward(&env, &staker);
+        if amount > pending {
+            return Err(VaultError::InsufficientRewardPool);
+        }
+        crate::min_claim_amount::enforce_min_claim(&env, amount, pending)?;
+
+        balance::set_accrued_reward(&env, &staker, pending.checked_sub(amount).ok_or(VaultError::ArithmeticError)?);
+        let total_paid = balance::get_total_rewards_paid(&env);
+        balance::set_total_rewards_paid(
+            &env,
+            total_paid
+                .checked_add(amount)
+                .ok_or(VaultError::ArithmeticError)?,
+        );
+
+        let reward_token_addr = Self::reward_token_address(&env)?;
+        let (amount_after_reward_fee, reward_fee_amount) =
+            crate::reward_fee::apply_reward_fee(&env, &staker, &reward_token_addr, amount)?;
+        let bounty_contribution = crate::stake_funded_bug_bounty::deduct_bounty_contribution(
+            &env,
+            &staker,
+            amount_after_reward_fee,
+        );
+        let reward_after_bounty = amount_after_reward_fee.saturating_sub(bounty_contribution);
+        let user_payout = crate::claim_fee::apply_claim_fee(&env, &staker, reward_after_bounty)?;
+        // Deduct mirror performance fee when the follower has opted in; net
+        // payout to the follower is reduced and the fee goes directly to the leader.
+        #[cfg(feature = "mirroring")]
+        let user_payout =
+            crate::position_mirroring::apply_mirror_perf_fee(&env, &staker, user_payout)?;
+
+        if user_payout > 0 {
+            token::Client::new(&env, &reward_token_addr).transfer(
+                &env.current_contract_address(),
+                &staker,
+                &user_payout,
+            );
+        }
+
+        crate::reward_token_audit_trail::log_reward_movement(
+            &env,
+            crate::reward_token_audit_trail::MovementType::RewardPaid,
+            env.current_contract_address(),
+            staker.clone(),
+            user_payout,
+            String::from_str(&env, "claim_partial"),
+        );
+
+        events::claimed(&env, &staker, user_payout, env.ledger().sequence());
+        crate::claim_receipts::record_receipt(
+            &env,
+            &staker,
+            user_payout,
+            &reward_token_addr,
+            &staker,
+            reward_fee_amount,
+        );
+        balance::set_last_claim_action_ledger(&env, &staker, env.ledger().sequence());
+        crate::ttl_management::bump(&env);
+        crate::user_ttl::bump_entries(&env, &staker);
+        Ok(user_payout)
     }
 
     /// Convenience function that claims pending rewards and adds a new stake
@@ -464,7 +1285,7 @@ impl VaultContract {
 
         // Stake the requested amount; do_stake_inner skips require_auth since
         // the single auth above already covers both actions.
-        Self::do_stake_inner(&env, &user, amount)?;
+        Self::do_stake_inner(&env, &user, amount, 0)?;
 
         Ok(claimed_amount)
     }
@@ -474,64 +1295,263 @@ impl VaultContract {
         balance::get_shares(&env, &user)
     }
 
+    /// Record the pool-wide share price once per day at most. Anyone may call
+    /// this method, making it suitable for keepers. Returns `true` when a
+    /// snapshot was recorded and `false` when the rate limit has not elapsed.
+    pub fn take_share_price_snapshot(env: Env) -> bool {
+        let key = symbol_short!("sh_price");
+        let mut history: Vec<SharePriceSnapshot> = env
+            .storage()
+            .instance()
+            .get(&key)
+            .unwrap_or_else(|| Vec::new(&env));
+        let ledger = env.ledger().sequence();
+
+        if let Some(last) = history.last() {
+            if ledger.saturating_sub(last.ledger) < LEDGERS_PER_DAY {
+                return false;
+            }
+        }
+
+        let total_shares = balance::get_total_shares(&env);
+        let (price_numerator, price_denominator) = if total_shares > 0 {
+            (balance::get_total_deposited(&env), total_shares)
+        } else {
+            (0, 1)
+        };
+        if history.len() >= MAX_HISTORY_SNAPSHOTS {
+            history.remove(0);
+        }
+        history.push_back(SharePriceSnapshot {
+            price_numerator,
+            price_denominator,
+            ledger,
+        });
+        env.storage().instance().set(&key, &history);
+        true
+    }
+
+    /// Return retained pool-wide share price snapshots in chronological order.
+    pub fn get_share_price_history(env: Env) -> Vec<SharePriceSnapshot> {
+        env.storage()
+            .instance()
+            .get(&symbol_short!("sh_price"))
+            .unwrap_or_else(|| Vec::new(&env))
+    }
+
+    /// Admin: set the maximum voluntary position lock duration in ledgers.
+    pub fn set_max_lock_duration(
+        env: Env,
+        admin_addr: Address,
+        max_duration_ledgers: u32,
+    ) -> Result<(), VaultLockError> {
+        admin_addr.require_auth();
+        let current_admin = admin::get_admin(&env).map_err(|_| VaultLockError::Unauthorized)?;
+        if current_admin != admin_addr {
+            return Err(VaultLockError::Unauthorized);
+        }
+        env.storage()
+            .instance()
+            .set(&symbol_short!("max_lock"), &max_duration_ledgers);
+        Ok(())
+    }
+
+    /// Admin: configure duration thresholds and their additional reward boost
+    /// in basis points. Thresholds must be strictly increasing.
+    pub fn set_lock_boost_schedule(
+        env: Env,
+        admin_addr: Address,
+        tiers: Vec<(u32, u32)>,
+    ) -> Result<(), VaultLockError> {
+        admin_addr.require_auth();
+        let current_admin = admin::get_admin(&env).map_err(|_| VaultLockError::Unauthorized)?;
+        if current_admin != admin_addr {
+            return Err(VaultLockError::Unauthorized);
+        }
+        if tiers.len() > MAX_BOOST_TIERS {
+            return Err(VaultLockError::TooManyLockBoostTiers);
+        }
+        let mut previous_duration = 0;
+        for (duration, _) in tiers.iter() {
+            if duration == 0 || duration <= previous_duration {
+                return Err(VaultLockError::InvalidLockBoostSchedule);
+            }
+            previous_duration = duration;
+        }
+        env.storage()
+            .instance()
+            .set(&symbol_short!("l_boost"), &tiers);
+        Ok(())
+    }
+
+    /// Return the configured boost for a duration, using the highest tier
+    /// whose threshold does not exceed that duration.
+    pub fn get_lock_boost_bps(env: Env, lock_duration_ledgers: u32) -> u32 {
+        let tiers: Vec<(u32, u32)> = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("l_boost"))
+            .unwrap_or_else(|| Vec::new(&env));
+        let mut boost = 0;
+        for (duration, tier_boost) in tiers.iter() {
+            if duration > lock_duration_ledgers {
+                break;
+            }
+            boost = tier_boost;
+        }
+        boost
+    }
+
+    /// Commit the caller's current position until the requested unlock ledger.
+    pub fn lock_position(
+        env: Env,
+        user: Address,
+        lock_duration_ledgers: u32,
+    ) -> Result<(), VaultLockError> {
+        user.require_auth();
+        if lock_duration_ledgers == 0 {
+            return Err(VaultLockError::ZeroAmount);
+        }
+        if balance::get_shares(&env, &user) == 0 {
+            return Err(VaultLockError::PositionNotFound);
+        }
+        if Self::get_lock_status(env.clone(), user.clone()).is_some() {
+            return Err(VaultLockError::LockAlreadyActive);
+        }
+        // Issue #705: locking is an inflow-side commitment; blocked while the
+        // pool is withdraw-only.
+        if withdraw_only_mode::is_active(&env) {
+            return Err(VaultLockError::WithdrawOnlyMode);
+        }
+        // Issue #707: locking counts as an owner interaction.
+        beneficiary_inheritance::touch(&env, &user);
+        let max_duration: u32 = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("max_lock"))
+            .unwrap_or(0);
+        if lock_duration_ledgers > max_duration {
+            return Err(VaultLockError::LockDurationTooLong);
+        }
+        let boost_bps = Self::get_lock_boost_bps(env.clone(), lock_duration_ledgers);
+        let unlocks_at = env
+            .ledger()
+            .sequence()
+            .checked_add(lock_duration_ledgers)
+            .ok_or(VaultLockError::ArithmeticError)?;
+        env.storage().persistent().set(
+            &(symbol_short!("p_lock"), user.clone()),
+            &(unlocks_at, boost_bps),
+        );
+        events::position_locked(
+            &env,
+            &user,
+            lock_duration_ledgers,
+            boost_bps,
+            unlocks_at,
+            env.ledger().sequence(),
+        );
+        Ok(())
+    }
+
+    /// Return the active lock's unlock ledger and reward boost, if any.
+    pub fn get_lock_status(env: Env, user: Address) -> Option<(u32, u32)> {
+        let status: Option<(u32, u32)> = env
+            .storage()
+            .persistent()
+            .get(&(symbol_short!("p_lock"), user));
+        status.filter(|(unlocks_at, _)| crate::ledger_boundary::is_before(env.ledger().sequence(), *unlocks_at))
+    }
+
+    /// Admin: set the base reward APR in basis points.
+    pub fn set_reward_rate_bps(env: Env, rate_bps: u32) -> Result<(), VaultError> {
+        admin::require_admin(&env)?;
+        let old_rate = balance::get_reward_rate_bps(&env);
+
+        // Append to rate history before changing rate
+        let current_ledger = env.ledger().sequence();
+        let mut history = balance::get_rate_history(&env);
+        history.push_back((current_ledger, old_rate));
+
+        // Cap history at 50 entries
+        while history.len() > balance::MAX_RATE_HISTORY_ENTRIES {
+            history.pop_front();
+        }
+
+        balance::set_rate_history(&env, &history);
+        balance::set_reward_rate_bps(&env, rate_bps);
+        // Issue #115: track the ledger of the most recent rate change for staker_count_at_rate.
+        balance::set_last_rate_change_ledger(&env, current_ledger);
+        events::rate_changed(&env, old_rate, rate_bps);
+        let admin = admin::get_admin(&env)?;
+        events::admin_action_set_reward_rate(&env, &admin, old_rate, rate_bps);
+        balance::increment_admin_action_count(&env);
+        // Issue #114: record this rate change in the on-chain changelog.
+        Self::append_changelog(
+            &env,
+            &admin,
+            String::from_str(&env, "rate_changed"),
+            old_rate as i128,
+            rate_bps as i128,
+        );
+        Ok(())
+    }
+
     /// Read-only query for the current admin address.
     pub fn get_admin(env: Env) -> Result<Address, VaultError> {
         admin::get_admin(&env)
     }
 
-    /// Read-only query for the original deployer address.
-    ///
-    /// Returns the address that called `initialize` when the pool was first
-    /// deployed. This value is write-once and never changes, even if the
-    /// admin is transferred via `transfer_admin`.
-    ///
-    /// Reverts with `NotInitialized` if the pool has not been initialized.
-    /// No auth required.
-    pub fn pool_created_by(env: Env) -> Result<Address, VaultError> {
-        env.storage()
-            .instance()
-            .get(&symbol_short!("deployer"))
-            .ok_or(VaultError::NotInitialized)
+    /// Permanently remove all admin authority. The address is repeated as an
+    /// explicit confirmation and must authorize the irreversible call.
+    pub fn renounce_admin(env: Env, admin: Address) -> Result<(), VaultError> {
+        admin::renounce(&env, &admin)?;
+        env.events().publish(
+            (Symbol::new(&env, "admin_renounced"),),
+            (admin, env.ledger().sequence()),
+        );
+        Ok(())
     }
+
+    /// Read-only: returns time-weighted average APR over the last N ledgers.
+    /// Calculates the weighted average of rates based on how many ledgers each rate was active.
+    pub fn twap_apr_bps(env: Env, window_ledgers: u32) -> Result<u32, VaultError> {
+        let _ = admin::get_admin(&env)?;
+
+        if window_ledgers == 0 {
+            return Ok(balance::get_reward_rate_bps(&env));
+        }
+
+        let current_ledger = env.ledger().sequence();
+        let start_ledger = if current_ledger > window_ledgers {
+            current_ledger - window_ledgers
+        } else {
+            0
+        };
+
+        let history = balance::get_rate_history(&env);
+        let current_rate = balance::get_reward_rate_bps(&env);
 
     /// Read-only query for the deployed contract version.
     pub fn get_version(env: Env) -> String {
         String::from_str(&env, CONTRACT_VERSION)
     }
 
-    /// Read-only, approximate storage-footprint report (issue #208). Soroban
-    /// has no API to enumerate every key a contract has ever written, so
-    /// `instance_keys` checks a representative subset of the well-known
-    /// instance keys this contract may set (not an exhaustive list of every
-    /// possible one), and `persistent_other_keys` is a rough multiplier of
-    /// `persistent_position_count` rather than a real count (per-user
-    /// history/changelog/checkpoint entries scale with staker count but
-    /// aren't independently enumerable either). This function cannot reduce
-    /// storage, only estimate it.
-    ///
-    /// Byte constants below are rough, undocumented-by-benchmark guesses
-    /// (Soroban doesn't expose per-key storage size directly): ~40 bytes for
-    /// a small scalar instance key (i128/u32/bool/Address + XDR/key
-    /// overhead), ~96 bytes for a StakePosition-shaped persistent entry
-    /// (i128 + 2×u32 + Address key + overhead), ~64 bytes for the assorted
-    /// smaller "other" persistent entries.
-    pub fn storage_usage_report(env: Env) -> StorageUsageReport {
-        let inst = env.storage().instance();
-        let mut instance_keys: u32 = 0;
-        for present in [
-            inst.has(&DataKey::Admin),
-            inst.has(&DataKey::Token),
-            inst.has(&DataKey::TotalShares),
-            inst.has(&DataKey::TotalDeposited),
-            inst.has(&DataKey::RewardRateBps),
-            inst.has(&DataKey::RewardPoolBalance),
-            inst.has(&DataKey::Paused),
-            inst.has(&DataKey::TotalStakers),
-            inst.has(&DataKey::AllStakers),
-            inst.has(&DataKey::WhitelistEnabled),
-        ] {
-            if present {
-                instance_keys += 1;
+        // Build timeline: history stores (ledger, old_rate) meaning at that ledger, rate changed from old_rate to new
+        // We need to reconstruct the rate timeline
+        let mut weighted_sum: u64 = 0;
+        let mut total_ledgers: u64 = window_ledgers as u64;
+
+        // Each history entry (L, old_rate) means "at L, rate changed FROM old_rate".
+        // The rate active FROM ledger L is the old_rate of the NEXT entry, or current_rate if last.
+        // Find the first entry strictly after start_ledger.
+        let mut index: u32 = 0;
+        while index < history.len() {
+            let (hist_ledger, _) = history.get(index).unwrap();
+            if hist_ledger <= start_ledger {
+                index += 1;
+            } else {
+                break;
             }
         }
 
@@ -555,6 +1575,44 @@ impl VaultContract {
         }
     }
 
+    /// Admin: configure reward-token peg stabilization.
+    pub fn set_peg_config(
+        env: Env,
+        admin: Address,
+        config: crate::peg_stabilization::PegConfig,
+    ) -> Result<(), VaultError> {
+        crate::peg_stabilization::set_peg_config(env, admin, config)
+    }
+
+    /// Read-only query for the active peg configuration.
+    pub fn get_peg_config(env: Env) -> Option<crate::peg_stabilization::PegConfig> {
+        crate::peg_stabilization::read_peg_config(env)
+    }
+
+    /// Admin: cap treasury funds spent on one peg buyback check.
+    pub fn set_max_buyback_per_check(
+        env: Env,
+        admin: Address,
+        amount: i128,
+    ) -> Result<(), VaultError> {
+        crate::peg_stabilization::set_max_buyback_per_check(env, admin, amount)
+    }
+
+    /// Read-only query for the per-check buyback spend cap.
+    pub fn get_max_buyback_per_check(env: Env) -> i128 {
+        crate::peg_stabilization::read_max_buyback_per_check(env)
+    }
+
+    /// Returns whether peg protection is currently halting reward payouts.
+    pub fn emissions_halted_by_peg(env: Env) -> bool {
+        crate::peg_stabilization::emissions_halted_by_peg(env)
+    }
+
+    /// Check the reward-token price against the configured peg and react.
+    pub fn check_peg(env: Env) -> Result<(), VaultError> {
+        crate::peg_stabilization::check_peg(env)
+    }
+
     /// Read-only metadata for external tools and explorers.
     pub fn contract_metadata(env: Env) -> ContractMetadata {
         ContractMetadata {
@@ -565,11 +1623,24 @@ impl VaultContract {
     }
 
     /// Shared accessor for the vault token address stored during initialization.
-    fn token_address(env: &Env) -> Result<Address, VaultError> {
+    pub(crate) fn token_address(env: &Env) -> Result<Address, VaultError> {
         env.storage()
             .instance()
             .get(&DataKey::Token)
             .ok_or(VaultError::NotInitialized)
+    }
+
+    /// The token rewards are paid in (issue #524): the admin-configured reward
+    /// token, or the deposit token when `set_reward_token` was never called.
+    ///
+    /// Single source of truth for the reward payout asset, so `get_reward_token`,
+    /// `claim` and `claim_partial` cannot disagree about which token a staker is
+    /// paid in. `NotInitialized` only when the pool has no deposit token at all.
+    fn reward_token_address(env: &Env) -> Result<Address, VaultError> {
+        match balance::get_reward_token(env) {
+            Some(reward_token) => Ok(reward_token),
+            None => Self::token_address(env),
+        }
     }
 
     /// Shared accessor for the paused flag to keep pause/unpause reads uniform.
@@ -590,17 +1661,65 @@ impl VaultContract {
         Self::token_address(&env)
     }
 
-    /// Read-only query for the reward token address.
+    /// Read-only query for the reward token address (issue #524).
+    ///
+    /// Returns the admin-configured reward token, or the deposit token when
+    /// `set_reward_token` has never been called, so a pool that never decoupled
+    /// its two assets reports (and pays) the deposit token exactly as before.
+    /// Reverts with `NotInitialized` only when the pool has no deposit token.
     pub fn get_reward_token(env: Env) -> Result<Address, VaultError> {
-        balance::get_reward_token(&env).ok_or(VaultError::NotInitialized)
+        Self::reward_token_address(&env)
+    }
+
+    /// Admin: set the token staking rewards are paid in, decoupling the reward
+    /// asset from the deposit asset (issue #524).
+    ///
+    /// Once set, `claim` and `claim_partial` pay out in `token` rather than the
+    /// deposit token, and `fund_reward_pool` pulls `token` from the funder — the
+    /// vault must therefore hold a balance of this token to pay rewards. Passing
+    /// the deposit token restores the original single-token behaviour.
+    ///
+    /// Reverts with `Unauthorized` when `admin` is not the stored admin, and with
+    /// `InvalidAddress` when `token` is this contract's own address.
+    ///
+    /// Scope note: reward amounts are moved as raw units — this contract applies
+    /// no decimal re-scaling between the two assets — so a reward token with
+    /// different precision from the deposit token pays out in raw reward-token
+    /// units. The precision-aware normalisation the pool documents
+    /// (`reward_decimals`) is not yet implemented in the accrual path.
+    pub fn set_reward_token(
+        env: Env,
+        admin: Address,
+        token: Address,
+    ) -> Result<(), VaultError> {
+        admin.require_auth();
+        if admin != admin::get_admin(&env)? {
+            return Err(VaultError::Unauthorized);
+        }
+        if token == env.current_contract_address() {
+            return Err(VaultError::InvalidAddress);
+        }
+        balance::set_reward_token(&env, &token);
+        events::admin_action_set_reward_token(&env, &admin, &token);
+        balance::increment_admin_action_count(&env);
+        Ok(())
     }
 
     /// Read-only: ledger sequence of the last state-changing operation (issue #69).
     ///
-    /// Returns 0 if no state-changing operation has been recorded yet.
-    /// Updated by stake, unstake, claim, pause, and unpause.
-    pub fn get_last_updated_ledger(env: Env) -> u32 {
-        balance::get_last_updated_ledger(&env)
+    /// Returns the current balance of the vault token in the contract's own
+    /// account. This covers both staked principal and the funded reward pool,
+    /// allowing integrators to assess whether the pool can sustain its current
+    /// reward rate before staking. No auth required.
+    pub fn reward_token_balance(env: Env) -> Result<i128, VaultError> {
+        let token_addr: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Token)
+            .ok_or(VaultError::NotInitialized)?;
+        let balance =
+            token::Client::new(&env, &token_addr).balance(&env.current_contract_address());
+        Ok(balance)
     }
 
     /// Read-only uptime metric measured in ledgers since initialization.
@@ -610,9 +1729,19 @@ impl VaultContract {
         env.ledger().sequence().saturating_sub(initialized_at)
     }
 
-    /// Returns true when the pool is paused, false otherwise.
+    /// Returns true when the pool is paused, false otherwise. Also lazily
+    /// lifts a `pause_until`-scheduled pause if its target ledger has been
+    /// reached (issue #556), so this reflects the effective state rather
+    /// than a stale flag that a mutating call just hasn't cleared yet.
     pub fn is_paused(env: Env) -> bool {
+        balance::apply_scheduled_unpause_if_due(&env);
         Self::paused(&env)
+    }
+
+    /// Read-only: the ledger at which a `pause_until`-scheduled pause will
+    /// automatically lift, if one is scheduled (issue #556).
+    pub fn get_scheduled_unpause(env: Env) -> Option<u32> {
+        balance::get_scheduled_unpause(&env)
     }
 
     /// Read-only query for the caller's active stake position.
@@ -634,16 +1763,18 @@ impl VaultContract {
     /// Returns positions for a list of addresses in a single contract call.
     ///
     /// Results are returned in the same order as the input list. `None` is returned
-    /// for users with no active position — the call never reverts on a missing user.
+    /// for users with no active position ΓÇö the call never reverts on a missing user.
     /// Reverts with `BatchTooLarge` when more than 20 addresses are supplied to prevent
     /// excessive compute costs per invocation. No auth required.
     pub fn batch_position_query(
         env: Env,
         users: Vec<Address>,
     ) -> Result<Vec<Option<StakePosition>>, VaultError> {
-        if users.len() > 20 {
+        if users.len() > MAX_BATCH_ENTRIES {
             return Err(VaultError::BatchTooLarge);
         }
+        crate::vec_unique::ensure_unique_addresses(&users)
+            .map_err(crate::vec_unique::into_vault_error)?;
         let mut results = Vec::new(&env);
         let mut i = 0;
         while i < users.len() {
@@ -670,7 +1801,9 @@ impl VaultContract {
     /// Read-only governance weight using the user's current staked shares.
     pub fn current_vote_weight(env: Env, user: Address) -> Result<i128, VaultError> {
         let _ = admin::get_admin(&env)?;
-        Ok(balance::get_shares(&env, &user))
+        Ok(crate::cross_pool_identity::get_effective_vote_weight(
+            &env, &user,
+        ))
     }
 
     /// Total staked shares across all users.
@@ -708,47 +1841,29 @@ impl VaultContract {
     /// Historical governance vote weight at a specific ledger.
     pub fn vote_weight_at(env: Env, user: Address, ledger: u32) -> Result<i128, VaultError> {
         let _ = admin::get_admin(&env)?;
-        let history = balance::get_stake_history(&env, &user).unwrap_or(Vec::new(&env));
-        let mut weight = 0;
-        let mut index = 0;
-
-        while index < history.len() {
-            let (snapshot_ledger, snapshot_amount) = history.get(index).unwrap();
-            if snapshot_ledger > ledger {
-                break;
-            }
-            weight = snapshot_amount;
-            index += 1;
-        }
-
-        Ok(weight)
-    }
-
-    /// Set the maximum percentage of a proposal's snapshotted voting weight
-    /// that one address may exercise. Zero disables the cap.
-    pub fn set_max_vote_weight_bps(
-        env: Env,
-        admin_addr: Address,
-        bps: u32,
-    ) -> Result<(), VaultError> {
-        admin::require_admin_as(&env, &admin_addr)?;
-        if bps > BOOST_BPS_BASE {
-            return Err(VaultError::InvalidRate);
-        }
-        balance::set_max_vote_weight_bps(&env, bps);
-        Ok(())
-    }
-
-    /// Read the configured per-address vote weight cap in basis points.
-    pub fn get_max_vote_weight_bps(env: Env) -> u32 {
-        balance::get_max_vote_weight_bps(&env)
+        let position = Self::build_position(&env, &user)?;
+        let position_amount = position.as_ref().map(|p| p.amount).unwrap_or(0);
+        let pending_reward = Self::pending_reward(&env, &user)?;
+        let staked_at_ledger = position.as_ref().map(|p| p.staked_at_ledger).unwrap_or(0);
+        let last_claim_ledger = position.as_ref().map(|p| p.last_claim_ledger).unwrap_or(0);
+        Ok(UserStats {
+            position_amount,
+            pending_reward,
+            staked_at_ledger,
+            last_claim_ledger,
+        })
     }
 
     /// Query how many tokens a given share count is worth right now.
     pub fn preview_redeem(env: Env, shares: i128) -> Result<i128, VaultError> {
         let total_shares = balance::get_total_shares(&env);
         let total_deposited = balance::get_total_deposited(&env);
-        balance::shares_to_amount(total_shares, total_deposited, shares)
+        balance::shares_to_amount_with_decimals(
+            total_shares,
+            total_deposited,
+            shares,
+            balance::get_stake_decimals(&env),
+        )
             .ok_or(VaultError::ArithmeticError)
     }
 
@@ -763,13 +1878,25 @@ impl VaultContract {
         // it must report zero rather than a balance it cannot yet claim. The
         // gate is applied here, at the single read-through point, so the query
         // and the accrual path cannot disagree. Once the cliff passes, `raw`
-        // already covers the whole period since `staked_at_ledger` — that is
+        // already covers the whole period since `staked_at_ledger` ΓÇö that is
         // the retroactive accrual the issue calls for, and it falls out of
         // gating rather than needing a separate recomputation.
         let gated = crate::vesting_cliff::apply_cliff(&env, &user, raw);
         crate::vesting_cliff::maybe_emit_cliff_unlocked(&env, &user, gated);
 
-        Self::normalize_to_reward_decimals(&env, gated)
+        let boosted = if let Some((unlocks_at, boost_bps)) = Self::get_lock_status(env.clone(), user) {
+            if env.ledger().sequence() < unlocks_at && boost_bps > 0 {
+                gated
+                    .checked_mul(crate::constants::BPS_DENOMINATOR + boost_bps as i128)
+                    .and_then(|value| value.checked_div(crate::constants::BPS_DENOMINATOR))
+                    .ok_or(VaultError::ArithmeticError)?
+            } else {
+                gated
+            }
+        } else {
+            gated
+        };
+        Self::normalize_to_reward_decimals(&env, boosted)
     }
 
     /// Gini coefficient of pending-reward distribution across all active
@@ -783,7 +1910,7 @@ impl VaultContract {
     /// `Gini = (2 * sum(i * x_i)) / (n * sum(x_i)) - (n + 1) / n`
     ///
     /// scaled by 10 000 and computed entirely in integer arithmetic (this is
-    /// a bps *approximation* of the exact, real-valued Gini coefficient —
+    /// a bps *approximation* of the exact, real-valued Gini coefficient ΓÇö
     /// truncating integer division introduces at most a few bps of error).
     /// Returns 0 if fewer than 2 active stakers, since a single staker (or
     /// none) is trivially "equal". Reverts with `TooManyStakers` above
@@ -847,9 +1974,7 @@ impl VaultContract {
             let x_i = sorted_rewards.get(i).unwrap();
             total = total.checked_add(x_i).ok_or(VaultError::ArithmeticError)?;
             let rank = (i as i128) + 1;
-            let weighted = rank
-                .checked_mul(x_i)
-                .ok_or(VaultError::ArithmeticError)?;
+            let weighted = rank.checked_mul(x_i).ok_or(VaultError::ArithmeticError)?;
             rank_weighted = rank_weighted
                 .checked_add(weighted)
                 .ok_or(VaultError::ArithmeticError)?;
@@ -863,7 +1988,7 @@ impl VaultContract {
                 .checked_mul(rank_weighted)
                 .ok_or(VaultError::ArithmeticError)?
                 .checked_sub(
-                    (10_000i128)
+                    (crate::constants::BPS_DENOMINATOR)
                         .checked_mul(n + 1)
                         .ok_or(VaultError::ArithmeticError)?
                         .checked_mul(total)
@@ -871,17 +1996,17 @@ impl VaultContract {
                 )
                 .ok_or(VaultError::ArithmeticError)?;
             let denominator = n.checked_mul(total).ok_or(VaultError::ArithmeticError)?;
-            (numerator / denominator).clamp(0, 10_000) as u32
+            (numerator / denominator).clamp(0, crate::constants::BPS_DENOMINATOR) as u32
         };
 
         events::gini_computed(&env, gini_bps, count, env.ledger().sequence());
         Ok(gini_bps)
     }
 
-    // ── Issue #274: staker bio ───────────────────────────────────────────────
+    // ΓöÇΓöÇ Issue #274: staker bio ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
 
     /// Attach a short free-text bio to the caller's staking position (issue
-    /// #274). Requires an active position (nonzero shares) — use
+    /// #274). Requires an active position (nonzero shares) ΓÇö use
     /// `stake()`/`stake_and_claim()` first. Max `MAX_BIO_LEN` (160) bytes;
     /// overwrites any previous bio wholesale.
     pub fn set_staker_bio(env: Env, user: Address, bio: String) -> Result<(), VaultFeatureError> {
@@ -901,14 +2026,14 @@ impl VaultContract {
 
     /// Read-only query for a staker's bio (issue #274). Returns `None` if the
     /// user never set one, or cleared it via `clear_staker_bio()`. Unlike
-    /// `set_staker_bio()`, no active position is required to read one — a
+    /// `set_staker_bio()`, no active position is required to read one ΓÇö a
     /// bio persists after the staker fully unstakes.
     pub fn get_staker_bio(env: Env, user: Address) -> Option<String> {
         balance::get_staker_bio(&env, &user)
     }
 
     /// Removes the caller's bio, if any (issue #274). Unlike
-    /// `set_staker_bio()`, this does not require an active position — a
+    /// `set_staker_bio()`, this does not require an active position ΓÇö a
     /// former staker can still clear a bio they set before unstaking.
     pub fn clear_staker_bio(env: Env, user: Address) -> Result<(), VaultFeatureError> {
         user.require_auth();
@@ -930,7 +2055,7 @@ impl VaultContract {
     /// Read-only: cumulative volume ever staked across the pool's lifetime
     /// (issue #163). Unlike `total_deposited`/`vault_state()` (current TVL,
     /// which goes back down on `unstake`), this counter only ever
-    /// increases — it measures lifetime volume, not current holdings. No
+    /// increases ΓÇö it measures lifetime volume, not current holdings. No
     /// auth required.
     pub fn get_total_ever_staked(env: Env) -> i128 {
         balance::get_total_ever_staked(&env)
@@ -939,8 +2064,8 @@ impl VaultContract {
     /// Admin: configure proportional fee-splitting recipients (issue #197).
     /// Shares must sum to exactly 10 000 bps (100%); max 5 recipients.
     /// Applies to `unstake`'s fee collection (`claim` has no separate fee
-    /// mechanism in this contract today — only reward payment and the
-    /// insurance-fund retention from issue #199 — so there's nothing to
+    /// mechanism in this contract today ΓÇö only reward payment and the
+    /// insurance-fund retention from issue #199 ΓÇö so there's nothing to
     /// split there; this only wires into the one fee that actually exists).
     /// Pass an empty `Vec` to disable splitting and restore the existing
     /// behavior (fee accumulates in the contract as before).
@@ -950,7 +2075,7 @@ impl VaultContract {
     ) -> Result<(), VaultExtError> {
         admin::require_admin(&env)?;
 
-        if recipients.len() > 5 {
+        if recipients.len() > MAX_FEE_RECIPIENTS {
             return Err(VaultExtError::TooManyRecipients);
         }
         if !recipients.is_empty() {
@@ -958,7 +2083,7 @@ impl VaultContract {
             for r in recipients.iter() {
                 total_bps = total_bps.saturating_add(r.share_bps);
             }
-            if total_bps != 10_000 {
+            if total_bps != crate::constants::BPS_DENOMINATOR_U32 {
                 return Err(VaultExtError::InvalidFeeAllocation);
             }
         }
@@ -975,9 +2100,9 @@ impl VaultContract {
 
     /// Splits `fee_amount` proportionally across `recipients` and transfers
     /// each share directly (unlike `redistribute_penalty`'s pending-balance
-    /// credit — issue #197 asks for these to be paid out, not accrued).
+    /// credit ΓÇö issue #197 asks for these to be paid out, not accrued).
     /// Rounding dust goes to the first recipient (per the issue's notes).
-    fn distribute_fee(
+    pub(crate) fn distribute_fee(
         env: &Env,
         token_addr: &Address,
         fee_amount: i128,
@@ -990,7 +2115,7 @@ impl VaultContract {
         // first normally, then give the first whatever remains.
         let mut distributed_to_rest: i128 = 0;
         for r in recipients.iter().skip(1) {
-            let share_amount = (fee_amount * r.share_bps as i128) / 10_000;
+            let share_amount = (fee_amount * r.share_bps as i128) / crate::constants::BPS_DENOMINATOR;
             distributed_to_rest += share_amount;
             if share_amount > 0 {
                 token_client.transfer(&env.current_contract_address(), &r.address, &share_amount);
@@ -1012,7 +2137,7 @@ impl VaultContract {
     }
 
     /// Admin: set the ledger delay required before a queued action becomes
-    /// executable (issue #195). `0` disables the timelock — `queue_action`
+    /// executable (issue #195). `0` disables the timelock ΓÇö `queue_action`
     /// then produces an immediately-executable entry.
     pub fn set_timelock_delay(env: Env, ledgers: u32) -> Result<(), VaultError> {
         admin::require_admin(&env)?;
@@ -1072,7 +2197,7 @@ impl VaultContract {
     /// Admin: execute a queued action once its timelock delay has elapsed
     /// (issue #195). Only `AdminAction::SetRewardRate` (params: 4-byte
     /// big-endian `u32` rate) and `Pause`/`Unpause` (no params) are actually
-    /// dispatched — see `PendingAction`'s doc comment for why other action
+    /// dispatched ΓÇö see `PendingAction`'s doc comment for why other action
     /// types, while queueable, revert here with `ActionNotFound`.
     pub fn execute_action(env: Env, action_id: u32) -> Result<(), VaultExtError> {
         admin::require_admin(&env)?;
@@ -1097,7 +2222,7 @@ impl VaultContract {
         Ok(())
     }
 
-    /// Read-only: all currently queued actions.
+    /// Read-only: all currently queued actions (insertion order; ascending `id`).
     pub fn get_pending_actions(env: Env) -> Vec<PendingAction> {
         balance::get_pending_actions(&env)
     }
@@ -1114,6 +2239,17 @@ impl VaultContract {
             AdminAction::SetRewardRate => {
                 let rate_bps =
                     Self::decode_u32_bytes(params).ok_or(VaultExtError::ActionNotFound)?;
+                // Enforce the reward-pool runway guard on the timelocked path
+                // too, so `queue_action` can't bypass `set_reward_rate_bps`.
+                // `VaultExtError` is at Soroban's 50-variant cap, so the
+                // specific reason can't be surfaced here; the direct setter
+                // reports `InsufficientRunway`.
+                crate::runway_guard::enforce_runway(env, rate_bps)
+                    .map_err(|_| VaultExtError::ActionNotFound)?;
+                // Issue #532: the reward rate ceiling applies here too.
+                if !crate::reward_rate_ceiling::within_ceiling(env, rate_bps) {
+                    return Err(VaultExtError::ActionNotFound);
+                }
                 balance::set_reward_rate_bps(env, rate_bps);
                 Ok(())
             }
@@ -1145,7 +2281,7 @@ impl VaultContract {
     ///
     /// Scope note: the issue says this "replaces the single admin model
     /// entirely" and warns to "design carefully to avoid locking the
-    /// contract" — replacing every one of this contract's ~40+
+    /// contract" ΓÇö replacing every one of this contract's ~40+
     /// `admin::require_admin()` call sites with multisig-gated dispatch in
     /// the time available for this change is a large, high-blast-radius
     /// rewrite that risks exactly the "locked contract" outcome the issue
@@ -1162,7 +2298,7 @@ impl VaultContract {
     ///
     /// Callable once; does not require the existing single admin's
     /// authorization (by design, so a multisig group can be bootstrapped
-    /// independently) — but as with any admin setup call, whoever can call
+    /// independently) ΓÇö but as with any admin setup call, whoever can call
     /// this first controls the multisig group, so it should be invoked
     /// immediately after deployment in the same way `initialize()` is.
     pub fn initialize_multisig(
@@ -1170,12 +2306,14 @@ impl VaultContract {
         admins: Vec<Address>,
         threshold: u32,
     ) -> Result<(), VaultExtError> {
-        if admins.is_empty() || admins.len() > 5 {
+        if admins.is_empty() || admins.len() > MAX_MULTISIG_ADMINS {
             return Err(VaultExtError::InvalidMultisigConfig);
         }
         if threshold == 0 || threshold > admins.len() {
             return Err(VaultExtError::InvalidMultisigConfig);
         }
+        crate::vec_unique::ensure_unique_addresses(&admins)
+            .map_err(|_| VaultExtError::InvalidMultisigConfig)?;
 
         balance::set_multisig_config(&env, &MultisigConfig { admins, threshold });
         Ok(())
@@ -1250,7 +2388,7 @@ impl VaultContract {
     }
 
     /// Anyone may execute a proposal once its approval threshold is reached
-    /// (issue #196) — dispatch is what's actually gated by the multisig, not
+    /// (issue #196) ΓÇö dispatch is what's actually gated by the multisig, not
     /// the call itself.
     pub fn execute_proposal(env: Env, proposal_id: u32) -> Result<(), VaultExtError> {
         let config = balance::get_multisig_config(&env).ok_or(VaultExtError::NotAMultisigAdmin)?;
@@ -1290,8 +2428,8 @@ impl VaultContract {
 
     /// Pause all deposits and withdrawals (admin only).
     ///
-    /// `reason` categorizes why the pool is paused; `message` provides a
-    /// human-readable explanation (max 200 characters).
+    /// `reason` categorizes the pause; `message` is a human-readable explanation
+    /// limited to `MAX_PAUSE_MESSAGE_LEN` bytes (`DescriptionTooLong` otherwise).
     pub fn pause(
         env: Env,
         reason: PauseReason,
@@ -1299,8 +2437,95 @@ impl VaultContract {
     ) -> Result<(), VaultError> {
         admin::require_admin(&env)?;
         Self::require_not_stopped(&env)?;
+        // Issue #533: no re-pause during the cooldown after a forced unpause.
+        if crate::pause_grace_period::repause_blocked(&env) {
+            return Err(VaultError::Unauthorized);
+        }
 
-        if message.len() > 200 {
+        if message.len() > MAX_PAUSE_MESSAGE_LEN {
+            return Err(VaultError::DescriptionTooLong);
+        }
+
+        Self::set_paused(&env, true);
+        let admin = admin::get_admin(&env)?;
+        Self::pause_by(&env, &admin, reason, message)
+    }
+
+    /// Resume deposits and withdrawals after a pause (admin only). Also
+    /// clears any pending `pause_until` schedule (issue #556) — an early
+    /// manual unpause always wins over a scheduled one.
+    pub fn unpause(env: Env) -> Result<(), VaultError> {
+        admin::require_admin(&env)?;
+        let admin = admin::get_admin(&env)?;
+        Self::unpause_by(&env, &admin)
+    }
+
+    /// Admin: begin a graceful pool sunset (issue #525) — the deprecation path
+    /// for winding a pool down instead of pausing it.
+    ///
+    /// From this call on, new deposits are rejected with
+    /// `VaultError::PoolShuttingDown` on every deposit path, while existing
+    /// users keep a clear window to get out: withdrawals, `unstake_all` and
+    /// claims all stay open, and the unstake fee is waived for as long as the
+    /// sunset is in effect (see `get_sunset_status`).
+    ///
+    /// `exit_deadline` is the ledger by which users are asked to have exited.
+    /// It is informational — nothing force-closes the pool once it passes.
+    ///
+    /// One-way: there is no `cancel_sunset`, so deposits never reopen. The
+    /// issue's notes flag reversibility as a PR discussion point, and adding it
+    /// later is backwards compatible.
+    ///
+    /// Reverts with `Unauthorized` when `admin` is not the stored admin.
+    pub fn initiate_sunset(env: Env, admin: Address, exit_deadline: u32) -> Result<(), VaultError> {
+        admin.require_auth();
+        let stored_admin = admin::get_admin(&env)?;
+        if admin != stored_admin {
+            return Err(VaultError::Unauthorized);
+        }
+        balance::set_sunset_exit_deadline(&env, exit_deadline);
+        events::sunset_initiated(&env, &admin, exit_deadline);
+        Ok(())
+    }
+
+    /// Read-only: the sunset exit deadline in effect, or `None` when the pool
+    /// has never been sunset (issue #525).
+    ///
+    /// Because the sunset is one-way this never returns to `None` once set,
+    /// including after `exit_deadline` has passed — a past deadline means the
+    /// window has elapsed, not that deposits are open again. `Some(_)` is the
+    /// signal that deposits are blocked and withdrawals are fee-free.
+    pub fn get_sunset_status(env: Env) -> Option<u32> {
+        balance::get_sunset_exit_deadline(&env)
+    }
+
+    /// Pause all deposits and withdrawals now, scheduling an automatic
+    /// unpause once `target_ledger` is reached (issue #556) — useful for
+    /// planned windows; `message` is limited to `MAX_PAUSE_MESSAGE_LEN` bytes.
+    /// planned maintenance windows where the duration is known in advance,
+    /// without a second manual transaction later.
+    ///
+    /// Auto-unpause is lazily evaluated on the next call that checks pause
+    /// state (`is_paused`, or any deposit/withdraw/etc.), since Soroban has
+    /// no native scheduled execution — this is not a background timer. If
+    /// `target_ledger` has already passed by the time this is called, the
+    /// pause takes effect immediately but is eligible to lift on the very
+    /// next call. A manual `unpause()` before `target_ledger` clears the
+    /// schedule and ends the pause immediately, same as any other pause.
+    pub fn pause_until(
+        env: Env,
+        target_ledger: u32,
+        reason: PauseReason,
+        message: soroban_sdk::String,
+    ) -> Result<(), VaultError> {
+        admin::require_admin(&env)?;
+        Self::require_not_stopped(&env)?;
+        // Issue #533: no re-pause during the cooldown after a forced unpause.
+        if crate::pause_grace_period::repause_blocked(&env) {
+            return Err(VaultError::Unauthorized);
+        }
+
+        if message.len() > MAX_PAUSE_MESSAGE_LEN {
             return Err(VaultError::DescriptionTooLong);
         }
 
@@ -1314,27 +2539,13 @@ impl VaultContract {
             paused_at: current_ledger,
         };
         balance::set_pause_info(&env, &pause_info);
+        balance::set_scheduled_unpause(&env, target_ledger);
 
         events::paused_with_reason(&env, &admin, &reason, &message, current_ledger);
         events::admin_action_pause(&env, &admin);
         balance::increment_admin_action_count(&env);
         balance::set_last_updated_ledger(&env, current_ledger);
-        Self::append_changelog(&env, &admin, String::from_str(&env, "paused"), 0, 1);
-        Ok(())
-    }
-
-    /// Resume deposits and withdrawals after a pause (admin only).
-    pub fn unpause(env: Env) -> Result<(), VaultError> {
-        admin::require_admin(&env)?;
-        Self::require_not_stopped(&env)?;
-        Self::set_paused(&env, false);
-        balance::clear_pause_info(&env);
-        let admin = admin::get_admin(&env)?;
-        events::unpaused(&env, &admin, env.ledger().sequence());
-        events::admin_action_unpause(&env, &admin);
-        balance::increment_admin_action_count(&env);
-        balance::set_last_updated_ledger(&env, env.ledger().sequence());
-        Self::append_changelog(&env, &admin, String::from_str(&env, "unpaused"), 1, 0);
+        Self::append_changelog(&env, &admin, String::from_str(&env, "paused_until"), 0, 1);
         Ok(())
     }
 
@@ -1347,26 +2558,18 @@ impl VaultContract {
     /// addition when smoothing is off, are credited immediately as before.
     pub fn add_yield(env: Env, admin_addr: Address, amount: i128) -> Result<(), VaultError> {
         admin::require_admin_as(&env, &admin_addr)?;
-        Self::require_not_paused(&env)?;
-
+        admin_addr.require_auth();
+        admin::require_admin(&env)?;
+        Self::require_not_paused(&env, crate::pause_mask::PAUSE_FUNDING)?;
         if amount <= 0 {
             return Err(VaultError::ZeroAmount);
         }
-
         let token_addr = Self::token_address(&env)?;
-        let token_client = token::Client::new(&env, &token_addr);
-        token_client.transfer(&admin_addr, &env.current_contract_address(), &amount);
-
-        let smoothing_period = balance::get_smoothing_period(&env);
-        if smoothing_period > 0 && amount >= balance::get_smoothing_min_amount(&env) {
-            Self::schedule_smoothing(&env, amount, smoothing_period);
-        } else {
-            let total_deposited = balance::get_total_deposited(&env);
-            balance::set_total_deposited(&env, total_deposited + amount);
-            Self::check_activation(&env);
-            Self::maybe_activate_rewards(&env);
-        }
-
+        // Issue #512: credit what actually arrived, not the stated amount.
+        let amount =
+            crate::transfer_safety::pull_tokens(&env, &token_addr, &admin_addr, amount)?;
+        let total_deposited = balance::get_total_deposited(&env);
+        balance::set_total_deposited(&env, total_deposited.checked_add(amount).ok_or(VaultError::ArithmeticError)?);
         let admin_actual = admin::get_admin(&env)?;
         events::yield_added(&env, &admin_actual, amount);
         events::admin_action_add_yield(&env, &admin_actual, amount);
@@ -1375,13 +2578,89 @@ impl VaultContract {
         Ok(())
     }
 
+    /// Propose a new admin address as the first step of a two-step transfer (Issue #738).
+    ///
+    /// # Authorization
+    /// The current (stored) admin must sign and match `admin`.
+    pub fn propose_admin(env: Env, admin: Address, new_admin: Address) -> Result<(), VaultError> {
+        admin::require_admin_as(&env, &admin)?;
+        if new_admin == env.current_contract_address() {
+            return Err(VaultError::InvalidAddress);
+        }
+        if new_admin == admin {
+            return Err(VaultError::InvalidAddress);
+        }
+        admin::set_pending_admin(&env, &new_admin);
+        events::admin_proposal_created(&env, &admin, &new_admin);
+        Ok(())
+    }
+
+    /// Accept the proposed admin role and complete the transfer (Issue #738).
+    ///
+    /// # Authorization
+    /// `new_admin` must sign.
+    pub fn accept_admin(env: Env, new_admin: Address) -> Result<(), VaultError> {
+        let pending = admin::get_pending_admin(&env).ok_or(VaultError::Unauthorized)?;
+        if new_admin != pending {
+            return Err(VaultError::Unauthorized);
+        }
+        new_admin.require_auth();
+        let old_admin = admin::get_admin(&env)?;
+        admin::clear_pending_admin(&env);
+        admin::set_admin(&env, &new_admin);
+        events::admin_changed(&env, &old_admin, &new_admin);
+        events::admin_action_transfer_admin(&env, &old_admin, &new_admin);
+        events::admin_proposal_accepted(&env, &old_admin, &new_admin);
+        balance::increment_admin_action_count(&env);
+        Self::append_changelog(
+            &env,
+            &old_admin,
+            String::from_str(&env, "admin_transferred"),
+            0,
+            0,
+        );
+        Ok(())
+    }
+
+    /// Cancel a pending admin proposal (Issue #738).
+    ///
+    /// # Authorization
+    /// The current admin must sign and match `admin`.
+    pub fn cancel_admin_proposal(env: Env, admin: Address) -> Result<(), VaultError> {
+        admin::require_admin_as(&env, &admin)?;
+        let pending = admin::get_pending_admin(&env).ok_or(VaultError::Unauthorized)?;
+        admin::clear_pending_admin(&env);
+        events::admin_proposal_cancelled(&env, &admin, &pending);
+        Ok(())
+    }
+
+    /// Read-only: Returns the currently proposed pending admin, if any (Issue #738).
+    pub fn get_pending_admin(env: Env) -> Option<Address> {
+        admin::get_pending_admin(&env)
+    }
+
     /// Transfer the admin role to a new address (admin only).
+    ///
+    /// # Deprecation
+    /// Use `propose_admin()` followed by `accept_admin()` instead (Issue #738).
+    /// This single-step entrypoint is still callable for ABI compatibility but
+    /// emits a `deprecated_call` event on every invocation. It will be removed
+    /// under the policy in `docs/DEPRECATION.md`, which also records the
+    /// replacement and the notice period.
+    #[deprecated(note = "use propose_admin and accept_admin instead")]
     pub fn transfer_admin(env: Env, new_admin: Address) -> Result<(), VaultError> {
         admin::require_admin(&env)?;
         if new_admin == env.current_contract_address() {
             return Err(VaultError::InvalidAddress);
         }
         let old_admin = admin::get_admin(&env)?;
+        events::deprecated_call(
+            &env,
+            &old_admin,
+            &Symbol::new(&env, "transfer_admin"),
+            env.ledger().sequence(),
+        );
+        admin::clear_pending_admin(&env);
         admin::set_admin(&env, &new_admin);
         events::admin_changed(&env, &old_admin, &new_admin);
         events::admin_action_transfer_admin(&env, &old_admin, &new_admin);
@@ -1412,766 +2691,506 @@ impl VaultContract {
     pub fn set_dex_router(env: Env, router: Address) -> Result<(), VaultError> {
         admin::require_admin(&env)?;
         balance::set_dex_router(&env, &router);
+        // Issue #510: TVL changed, re-derive the algorithmic reward rate.
+        crate::dynamic_reward_rate::sync(&env);
         Ok(())
     }
 
-    /// Read-only: the currently configured DEX router, if any.
-    pub fn get_dex_router(env: Env) -> Option<Address> {
-        balance::get_dex_router(&env)
-    }
-
-    /// Swap `input_amount` of `input_token` to this vault's stake token via
-    /// the configured DEX router, then stake the swap output atomically
-    /// (issue #205).
+    /// Admin function to add a new quiz for the stake_to_learn feature (issue #391).
     ///
-    /// `min_stake_amount` is slippage protection: if the swap's output falls
-    /// below it, the call reverts with `SlippageExceeded` — including any
-    /// prior token transfers, since a Soroban contract invocation reverts
-    /// atomically on error, there is no partial execution to clean up.
-    /// Passing `0` disables the slippage check.
+    /// - `question_hash` / `answer_hash`: exactly `QUIZ_HASH_LEN` bytes each
+    ///   (SHA-256); plaintext is never stored.
+    /// - `reward_tier_unlocked`: tier index unlocked on quiz completion.
+    /// - `attempts_allowed`: max answer submissions per user (must be ≥ 1).
     ///
-    /// Returns the number of shares minted from staking the swap output.
-    pub fn swap_and_stake(
+    /// Maximum 20 quizzes. Quiz IDs are assigned sequentially starting at 0.
+    pub fn add_quiz(
         env: Env,
-        user: Address,
-        input_token: Address,
-        input_amount: i128,
-        min_stake_amount: i128,
-    ) -> Result<i128, VaultExtError> {
-        user.require_auth();
+        admin_addr: Address,
+        question_hash: soroban_sdk::Bytes,
+        answer_hash: soroban_sdk::Bytes,
+        reward_tier_unlocked: u32,
+        attempts_allowed: u32,
+    ) -> Result<(), VaultQuizError> {
+        admin_addr.require_auth();
+        admin::require_admin(&env)?;
+        Self::require_not_paused(&env, crate::pause_mask::PAUSE_QUIZ)?;
 
-        if input_amount <= 0 {
-            return Err(VaultExtError::ZeroAmount);
+        if question_hash.len() != QUIZ_HASH_LEN || answer_hash.len() != QUIZ_HASH_LEN {
+            return Err(VaultQuizError::InvalidHashLength);
+        }
+        if attempts_allowed == 0 {
+            return Err(VaultQuizError::ZeroAmount);
         }
 
-        let router = balance::get_dex_router(&env).ok_or(VaultExtError::UnsupportedInputToken)?;
-        let stake_token = Self::token_address(&env)?;
-
-        // Pull the input token from the user into this contract so the
-        // router can pull it from *us* — the router only ever interacts
-        // with this vault contract, never with user wallets directly.
-        let input_client = token::Client::new(&env, &input_token);
-        input_client.transfer(&user, &env.current_contract_address(), &input_amount);
-
-        let router_client = DexRouterClient::new(&env, &router);
-        let stake_amount_received = router_client.swap(
-            &input_token,
-            &stake_token,
-            &input_amount,
-            &min_stake_amount,
-            &env.current_contract_address(),
-        );
-
-        if min_stake_amount > 0 && stake_amount_received < min_stake_amount {
-            return Err(VaultExtError::SlippageExceeded);
+        let count = balance::get_quiz_count(&env);
+        if count >= balance::get_max_quizzes(&env) {
+            return Err(VaultQuizError::TooManyQuizzes);
         }
 
-        // The swap output landed in this contract's own balance, not the
-        // user's — hand it to the user so the normal do_stake_inner path
-        // (which pulls `amount` from `staker`) can pick it straight back up.
-        // Still atomic: both transfers are in the same contract invocation,
-        // so either the whole call succeeds or the whole thing reverts.
-        let stake_token_client = token::Client::new(&env, &stake_token);
-        stake_token_client.transfer(
-            &env.current_contract_address(),
-            &user,
-            &stake_amount_received,
-        );
-
-        let shares = Self::do_stake_inner(&env, &user, stake_amount_received)?;
-
-        events::swapped_and_staked(
-            &env,
-            &user,
-            &input_token,
-            input_amount,
-            stake_amount_received,
-        );
-
-        Ok(shares)
-    }
-
-    // ── Issue #257: auto-convert reward on claim ────────────────────────────
-
-    /// Opt in to auto-converting future claimed rewards to `target_token` via
-    /// the configured DEX router (issue #205), instead of receiving the raw
-    /// reward token. `min_output_bps` is slippage protection relative to the
-    /// reward amount itself (10 000 = no loss tolerated; 9 500 = accept at
-    /// most 5% slippage) — mirrors `swap_and_stake`'s `min_stake_amount`
-    /// convention, just expressed in bps since this is a standing
-    /// configuration rather than a per-call amount.
-    ///
-    /// Takes effect on the next `claim` (including `stake_and_claim`,
-    /// `claim_on_behalf`, and any other path that pays out immediately).
-    /// Vested claims (`vesting_period > 0`) are unaffected — a vesting entry
-    /// defers payout to a future claim, which converts then if still
-    /// configured. If the swap's output falls short of `min_output_bps`,
-    /// the whole `claim` reverts with `InvalidRate` (reused) rather than
-    /// falling back to a reward-token payout in the same transaction — see
-    /// `try_auto_convert_reward`'s doc comment for why a same-transaction
-    /// fallback isn't fund-safe here. Reverts `InvalidRate` immediately if
-    /// `min_output_bps` itself exceeds 10 000.
-    pub fn set_auto_convert(
-        env: Env,
-        user: Address,
-        target_token: Address,
-        min_output_bps: u32,
-    ) -> Result<(), VaultError> {
-        user.require_auth();
-        if min_output_bps > 10_000 {
-            return Err(VaultError::InvalidRate);
-        }
-        balance::set_auto_convert_config(
-            &env,
-            &user,
-            &AutoConvertConfig {
-                target_token,
-                min_output_bps,
-            },
-        );
-        Ok(())
-    }
-
-    /// Disable auto-convert for `user`; future claims pay out in the raw
-    /// reward token again. A no-op if auto-convert wasn't configured.
-    pub fn clear_auto_convert(env: Env, user: Address) -> Result<(), VaultError> {
-        user.require_auth();
-        balance::remove_auto_convert_config(&env, &user);
-        Ok(())
-    }
-
-    /// Read-only: `user`'s current auto-convert configuration, if any.
-    pub fn get_auto_convert_config(env: Env, user: Address) -> Option<AutoConvertConfig> {
-        balance::get_auto_convert_config(&env, &user)
-    }
-
-    /// If `staker` has auto-convert enabled, swap the just-claimed
-    /// `reward_amount` (in `reward_token`) into their configured target
-    /// token via the DEX router and deliver it to `staker`. Returns
-    /// `Ok(true)` if the swap succeeded — the caller must then skip its own
-    /// direct reward-token transfer, since funds already moved. Returns
-    /// `Ok(false)` (nothing transferred, caller must pay out `reward_amount`
-    /// in `reward_token` as usual) if no auto-convert is configured, no DEX
-    /// router is configured, or the target token equals `reward_token`.
-    ///
-    /// Returns `Err(InvalidRate)` (reused) if the swap's output falls below
-    /// `min_output_bps` of `reward_amount` — which aborts the whole `claim`,
-    /// not just the conversion. This is a deliberate departure from a
-    /// same-transaction "skip conversion, pay reward_token instead"
-    /// fallback: the swap's destination is this contract (not `staker`
-    /// directly) specifically so a shortfall can be detected before any
-    /// tokens reach the user, mirroring `swap_and_stake`'s own defensive
-    /// re-check (issue #205) — but unlike that function, this runs inside
-    /// `do_claim`, where a *partial* failure can't safely fall back to a
-    /// second reward-token transfer: the swap has already pulled
-    /// `reward_amount` out of this contract's balance, so paying it out
-    /// again would silently double-spend from the shared reward pool.
-    /// Soroban also has no way to let a nested cross-contract call revert
-    /// without aborting the whole invocation, so relying on the router
-    /// itself to enforce the minimum (and catching that failure) isn't an
-    /// option either. Reverting the whole claim is therefore the only
-    /// fund-safe outcome; the caller may retry after disabling auto-convert
-    /// or once market conditions improve.
-    fn try_auto_convert_reward(
-        env: &Env,
-        staker: &Address,
-        reward_token: &Address,
-        reward_amount: i128,
-    ) -> Result<bool, VaultError> {
-        let config = match balance::get_auto_convert_config(env, staker) {
-            Some(c) => c,
-            None => return Ok(false),
-        };
-        if config.target_token == *reward_token {
-            return Ok(false);
-        }
-        let router = match balance::get_dex_router(env) {
-            Some(r) => r,
-            None => return Ok(false),
+        let quiz = Quiz {
+            id: count,
+            question_hash,
+            answer_hash,
+            reward_tier_unlocked,
+            attempts_allowed,
         };
 
-        let min_output = reward_amount
-            .checked_mul(config.min_output_bps as i128)
-            .and_then(|v| v.checked_div(10_000))
-            .unwrap_or(i128::MAX);
+        balance::set_quiz(&env, &quiz);
+        balance::set_quiz_count(&env, count + 1);
 
-        let router_client = DexRouterClient::new(env, &router);
-        let converted_amount = router_client.swap(
-            reward_token,
-            &config.target_token,
-            &reward_amount,
-            &0,
-            &env.current_contract_address(),
-        );
-
-        if converted_amount < min_output {
-            return Err(VaultError::InvalidRate);
-        }
-
-        let target_client = token::Client::new(env, &config.target_token);
-        target_client.transfer(&env.current_contract_address(), staker, &converted_amount);
-
-        events::reward_converted(
-            env,
-            staker,
-            reward_amount,
-            converted_amount,
-            &config.target_token,
+        events::quiz_added(
+            &env,
+            &admin_addr,
+            quiz.id,
+            quiz.reward_tier_unlocked,
             env.ledger().sequence(),
         );
-        Ok(true)
-    }
-
-    /// Admin: enable or disable `bridge_packet` event emission on stake/unstake
-    /// (issue #207). Purely additive/supplementary — toggling this never
-    /// affects core stake/unstake logic or return values.
-    pub fn set_bridge_enabled(env: Env, enabled: bool) -> Result<(), VaultError> {
-        admin::require_admin(&env)?;
-        balance::set_bridge_enabled(&env, enabled);
         Ok(())
     }
 
-    /// Read-only: whether `bridge_packet` events are currently emitted.
-    pub fn is_bridge_enabled(env: Env) -> bool {
-        balance::is_bridge_enabled(&env)
-    }
-
-    /// Read-only: total number of `bridge_packet` events emitted so far.
-    /// Monotonically increasing, never reset — safe for a relayer to use as
-    /// a gap-detection cursor even across enable/disable toggles.
-    pub fn get_bridge_packet_count(env: Env) -> u64 {
-        balance::get_bridge_packet_sequence(&env)
-    }
-
-    /// Admin: enable or disable staking whitelist. When enabled, only whitelisted addresses may call stake/stake_for.
-    pub fn set_whitelist_enabled(env: Env, enabled: bool) -> Result<(), VaultError> {
-        admin::require_admin(&env)?;
-        env.storage()
-            .instance()
-            .set(&DataKey::WhitelistEnabled, &enabled);
-        Ok(())
-    }
-
-    /// Admin: add address to whitelist
-    pub fn add_to_whitelist(env: Env, user: Address) -> Result<(), VaultError> {
-        admin::require_admin(&env)?;
-        env.storage()
-            .persistent()
-            .set(&DataKey::Whitelisted(user), &true);
-        Ok(())
-    }
-
-    /// Admin: remove address from whitelist
-    pub fn remove_from_whitelist(env: Env, user: Address) -> Result<(), VaultError> {
-        admin::require_admin(&env)?;
-        env.storage()
-            .persistent()
-            .remove(&DataKey::Whitelisted(user));
-        Ok(())
-    }
-
-    /// Read-only: check whether a user is whitelisted
-    pub fn is_whitelisted(env: Env, user: Address) -> bool {
-        env.storage()
-            .persistent()
-            .get::<_, bool>(&DataKey::Whitelisted(user))
-            .unwrap_or(false)
-    }
-
-    /// Admin: cap how often (in ledgers) a single user may call `stake()`.
-    /// `0` disables the check (issue #201). Does not apply to `unstake` —
-    /// users must always be able to exit.
-    pub fn set_stake_rate_limit(
+    /// User function to submit `answer_hash`, exactly `QUIZ_HASH_LEN` bytes (issue #391).
+    ///
+    /// - **Correct answer**: records completion permanently, updates the user's
+    ///   highest unlocked tier, emits `quiz_completed`.
+    /// - **Wrong answer**: decrements remaining attempts, emits `quiz_attempt_failed`.
+    pub fn submit_quiz_answer(
         env: Env,
-        min_ledgers_between_stakes: u32,
-    ) -> Result<(), VaultError> {
-        admin::require_admin(&env)?;
-        balance::set_stake_rate_limit(&env, min_ledgers_between_stakes);
-        Ok(())
-    }
-
-    /// Admin: cap how often (in ledgers) a single user may call `claim()`.
-    /// `0` disables the check (issue #201).
-    pub fn set_claim_rate_limit(
-        env: Env,
-        min_ledgers_between_claims: u32,
-    ) -> Result<(), VaultError> {
-        admin::require_admin(&env)?;
-        balance::set_claim_rate_limit(&env, min_ledgers_between_claims);
-        Ok(())
-    }
-
-    /// Admin: set the maximum withdrawal limit per transaction (in shares).
-    pub fn set_withdrawal_limit(env: Env, limit: i128) -> Result<(), VaultError> {
-        admin::require_admin(&env)?;
-        if limit <= 0 {
-            return Err(VaultError::ZeroAmount);
-        }
-        balance::set_withdrawal_limit(&env, limit);
-        let admin = admin::get_admin(&env)?;
-        events::withdrawal_limit_updated(&env, &admin, limit);
-        events::admin_action_set_cap(&env, &admin, limit);
-        balance::increment_admin_action_count(&env);
-        Ok(())
-    }
-
-    /// Admin: set the unbonding cooldown period in ledgers. 0 disables cooldown (instant unstake allowed).
-    pub fn set_cooldown_period(env: Env, ledgers: u32) -> Result<(), VaultError> {
-        admin::require_admin(&env)?;
-        env.storage()
-            .instance()
-            .set(&DataKey::CooldownPeriod, &ledgers);
-        Ok(())
-    }
-
-    /// User-visible: request an unstake which starts the cooldown. The requested amount is removed from active stake and placed into an unbonding position.
-    pub fn request_unstake(env: Env, user: Address, amount: i128) -> Result<(), VaultError> {
+        user: Address,
+        quiz_id: u32,
+        answer_hash: soroban_sdk::Bytes,
+    ) -> Result<(), VaultQuizError> {
         user.require_auth();
+        Self::require_not_paused(&env, crate::pause_mask::PAUSE_QUIZ)?;
+
+        if answer_hash.len() != QUIZ_HASH_LEN {
+            return Err(VaultQuizError::InvalidHashLength);
+        }
+        if answer_hash.len() == 0 {
+            return Err(VaultQuizError::ZeroAmount);
+        }
+
+        // Load quiz — return error if not found.
+        let quiz = balance::get_quiz(&env, quiz_id).ok_or(VaultQuizError::QuizNotFound)?;
+
+        // Already completed by this user?
+        let completed = balance::get_completed_quizzes(&env, &user);
+        if completed.contains(quiz_id) {
+            return Err(VaultQuizError::QuizAlreadyCompleted);
+        }
+
+        // Resolve attempts remaining.
+        // `None` = user has never submitted (first attempt).
+        // `Some(0)` = all attempts exhausted.
+        let attempts_remaining =
+            match balance::get_quiz_attempts_remaining_opt(&env, &user, quiz_id) {
+                None => quiz.attempts_allowed,
+                Some(0) => return Err(VaultQuizError::QuizMaxAttemptsReached),
+                Some(n) => n,
+            };
+
+        if answer_hash == quiz.answer_hash {
+            // ── Correct answer ───────────────────────────────────────────────
+            let mut new_completed = completed;
+            new_completed.push_back(quiz_id);
+            balance::set_completed_quizzes(&env, &user, &new_completed);
+
+            let current_tier = balance::get_user_quiz_tier(&env, &user);
+            if quiz.reward_tier_unlocked > current_tier {
+                balance::set_user_quiz_tier(&env, &user, quiz.reward_tier_unlocked);
+            }
+
+            let ledger = env.ledger().sequence();
+            events::quiz_completed(&env, &user, quiz_id, quiz.reward_tier_unlocked, ledger);
+        } else {
+            // ── Wrong answer ─────────────────────────────────────────────────
+            let new_remaining = attempts_remaining - 1;
+            balance::set_quiz_attempts_remaining(&env, &user, quiz_id, new_remaining);
+            events::quiz_attempt_failed(
+                &env,
+                &user,
+                quiz_id,
+                new_remaining,
+                env.ledger().sequence(),
+            );
+        }
+
+        Ok(())
+    }
+
+    /// Read-only: return all quiz IDs successfully completed by `user` (issue #391).
+    pub fn get_completed_quizzes(env: Env, user: Address) -> Vec<u32> {
+        balance::get_completed_quizzes(&env, &user)
+    }
+
+    /// Read-only: return the highest reward-tier index unlocked by `user`
+    /// through quiz completion. Returns `0` if no quiz has been completed (issue #391).
+    pub fn get_unlocked_tier(env: Env, user: Address) -> u32 {
+        balance::get_user_quiz_tier(&env, &user)
+    }
+
+    // ── Issue #467: Reward Token Audit Trail ─────────────────────────────────
+
+    /// Paginated audit log retrieval. Admin read-only query.
+    pub fn get_audit_log_page(
+        env: Env,
+        page: u32,
+    ) -> Result<Vec<crate::reward_token_audit_trail::RewardTokenMovement>, VaultError> {
+        admin::require_admin(&env)?;
+        Ok(crate::reward_token_audit_trail::get_audit_log_page(
+            &env, page,
+        ))
+    }
+
+    /// Total number of reward movements logged. Public read-only query.
+    pub fn get_audit_log_count(env: Env) -> u64 {
+        crate::reward_token_audit_trail::get_audit_log_count(&env)
+    }
+
+    /// Financial reconciliation summary: (total_paid, total_burned, total_withdrawn, total_topped_up).
+    /// Public read-only query.
+    pub fn get_audit_log_summary(env: Env) -> (i128, i128, i128, i128) {
+        crate::reward_token_audit_trail::get_audit_log_summary(&env)
+    }
+
+    /// Explicit/admin entrypoint to log a reward token movement.
+    /// `triggered_by` is limited to 128 bytes; excess returns `DescriptionTooLong`.
+    pub fn log_reward_movement(
+        env: Env,
+        movement_type: crate::reward_token_audit_trail::MovementType,
+        from: Address,
+        to: Address,
+        amount: i128,
+        triggered_by: String,
+    ) -> Result<u64, VaultError> {
+        admin::require_admin(&env)?;
+        if triggered_by.len() > MAX_TRIGGERED_BY_LEN {
+            return Err(VaultError::DescriptionTooLong);
+        }
+        Ok(crate::reward_token_audit_trail::log_reward_movement(
+            &env,
+            movement_type,
+            from,
+            to,
+            amount,
+            triggered_by,
+        ))
+    }
+
+    // ── Issue #468: Stake-Funded Bug Bounty ──────────────────────────────────
+
+    /// Staker opts in to contribute a percentage of their staking rewards to the
+    /// security fund. Max 1000 bps (10%). Setting 0 opts out.
+    pub fn set_bug_bounty_contribution_bps(
+        env: Env,
+        user: Address,
+        bps: u32,
+    ) -> Result<(), VaultError> {
+        user.require_auth();
+        if bps > crate::stake_funded_bug_bounty::MAX_BUG_BOUNTY_BPS {
+            return Err(VaultError::InvalidRate);
+        }
+        crate::stake_funded_bug_bounty::set_contribution_bps(&env, &user, bps);
+        Ok(())
+    }
+
+    /// Read-only query for a user's bug bounty contribution rate in basis points.
+    pub fn get_bug_bounty_contribution(env: Env, user: Address) -> u32 {
+        crate::stake_funded_bug_bounty::get_contribution_bps(&env, &user)
+    }
+
+    /// Read-only query for the current accumulated BugBountyFund balance.
+    pub fn get_bug_bounty_fund_balance(env: Env) -> i128 {
+        crate::stake_funded_bug_bounty::get_fund_balance(&env)
+    }
+
+    /// Admin function to confirm vulnerability report and pay security bounty to reporter.
+    /// Deducts payout from BugBountyFund and transfers reward tokens to reporter.
+    pub fn pay_bug_bounty(
+        env: Env,
+        admin: Address,
+        reporter: Address,
+        amount: i128,
+        description_hash: Bytes,
+    ) -> Result<(), VaultError> {
+        let stored_admin = admin::get_admin(&env)?;
+        if admin != stored_admin {
+            return Err(VaultError::Unauthorized);
+        }
+        admin.require_auth();
+
         if amount <= 0 {
             return Err(VaultError::ZeroAmount);
         }
+        if description_hash.len() != BUG_BOUNTY_DESCRIPTION_HASH_LEN {
+            return Err(VaultError::InvalidHashLength);
+        }
 
-        let cooldown: u32 = env
+        let current_fund = crate::stake_funded_bug_bounty::get_fund_balance(&env);
+        if amount > current_fund {
+            return Err(VaultError::InsufficientRewardPool);
+        }
+
+        let new_fund = current_fund.saturating_sub(amount);
+        crate::stake_funded_bug_bounty::set_fund_balance(&env, new_fund);
+
+        let token_addr = env
             .storage()
             .instance()
-            .get(&DataKey::CooldownPeriod)
-            .unwrap_or(0);
-        // If cooldown is zero, user can call instant unstake directly — we still allow request_unstake to perform instant withdrawal for convenience
+            .get(&DataKey::Token)
+            .ok_or(VaultError::NotInitialized)?;
+        let token_client = token::Client::new(&env, &token_addr);
+        token_client.transfer(&env.current_contract_address(), &reporter, &amount);
 
-        let total_shares = balance::get_total_shares(&env);
-        let total_deposited = balance::get_total_deposited(&env);
-        let user_shares = balance::get_shares(&env, &user);
-        if user_shares == 0 {
-            return Err(VaultError::PositionNotFound);
-        }
+        crate::reward_token_audit_trail::log_reward_movement(
+            &env,
+            crate::reward_token_audit_trail::MovementType::InsurancePayout,
+            env.current_contract_address(),
+            reporter.clone(),
+            amount,
+            String::from_str(&env, "pay_bug_bounty"),
+        );
 
-        // compute user's current token-equivalent position
-        let position_amount = balance::shares_to_amount(total_shares, total_deposited, user_shares)
-            .ok_or(VaultError::ArithmeticError)?;
-        if position_amount <= 0 {
-            return Err(VaultError::PositionNotFound);
-        }
-
-        // ensure requested amount <= position_amount
-        let actual_amount = if amount > position_amount {
-            position_amount
-        } else {
-            amount
-        };
-
-        // Crucial: finalize reward accrual up to now so that rewards on the to-be-unbonded principal stop accruing afterwards
-        Self::accrue_rewards(&env, &user, user_shares)?;
-
-        // compute shares to remove corresponding to actual_amount
-        let mut shares_to_remove =
-            balance::amount_to_shares(total_shares, total_deposited, actual_amount)
-                .unwrap_or(user_shares);
-        if shares_to_remove > user_shares {
-            shares_to_remove = user_shares;
-        }
-
-        // compute concrete amount removed based on shares_to_remove (rounding-safe)
-        let amount_removed =
-            balance::shares_to_amount(total_shares, total_deposited, shares_to_remove)
-                .ok_or(VaultError::ArithmeticError)?;
-
-        // Referral tracking: keep total_referred_stake in sync with actual stake.
-        if let Some(referrer) = balance::get_referrer_of(&env, &user) {
-            let mut stats = balance::get_referral_stats(&env, &referrer);
-            stats.total_referred_stake = stats.total_referred_stake.saturating_sub(amount_removed);
-            balance::set_referral_stats(&env, &referrer, &stats);
-        }
-
-        // update user shares and totals immediately; funds remain in contract until execute_unstake
-        let new_user_shares = user_shares - shares_to_remove;
-        balance::set_shares(&env, &user, new_user_shares);
-        balance::set_total_shares(&env, total_shares - shares_to_remove);
-
-        let new_total_deposited = total_deposited
-            .checked_sub(amount_removed)
-            .ok_or(VaultError::ArithmeticError)?;
-        balance::set_total_deposited(&env, new_total_deposited);
-
-        if new_user_shares == 0 {
-            env.storage()
-                .persistent()
-                .remove(&DataKey::StakedAtLedger(user.clone()));
-            let total_stakers = balance::get_total_stakers(&env);
-            if total_stakers > 0 {
-                balance::set_total_stakers(&env, total_stakers - 1);
-            }
-            Self::remove_from_staker_list(&env, &user);
-            events::position_closed(&env, &user);
-        }
-        Self::record_stake_snapshot(&env, &user, new_user_shares);
-        Self::update_leaderboard(&env, &user, new_user_shares);
-
-        // store or merge unbonding position; restart cooldown from now
-        let current_ledger = env.ledger().sequence();
-        let existing: UnbondingPosition = env
-            .storage()
-            .persistent()
-            .get(&DataKey::UnbondingPosition(user.clone()))
-            .unwrap_or(UnbondingPosition {
-                amount: 0,
-                unbonding_since: 0,
-            });
-        let new_amount = existing.amount + amount_removed;
-        let new_pos = UnbondingPosition {
-            amount: new_amount,
-            unbonding_since: current_ledger,
-        };
-        env.storage()
-            .persistent()
-            .set(&DataKey::UnbondingPosition(user.clone()), &new_pos);
-
-        // advance reward checkpoint so no further rewards accrue to the removed shares
-        balance::set_reward_checkpoint_ledger(&env, &user, current_ledger);
-
-        // Issue #251: join the exit queue (position tracked for
-        // bid_for_queue_priority). A top-up request_unstake call while
-        // already unbonding doesn't re-queue or reorder the existing entry.
-        Self::add_to_exit_queue(&env, &user);
-
-        // If cooldown == 0, optionally auto-execute withdrawal immediately
-        if cooldown == 0 {
-            // transfer tokens immediately
-            let token_addr = Self::token_address(&env)?;
-            let token_client = token::Client::new(&env, &token_addr);
-            token_client.transfer(&env.current_contract_address(), &user, &amount_removed);
-            // remove unbonding position since executed
-            env.storage()
-                .persistent()
-                .remove(&DataKey::UnbondingPosition(user.clone()));
-            // Issue #251: instant execution never actually queues.
-            Self::remove_from_exit_queue(&env, &user);
-        }
+        env.events().publish(
+            (symbol_short!("bb_paid"), reporter),
+            (amount, description_hash, new_fund, env.ledger().sequence()),
+        );
 
         Ok(())
     }
 
-    /// Execute unstake after cooldown has passed. Transfers the pending unbonded amount to the user.
-    pub fn execute_unstake(env: Env, user: Address) -> Result<i128, VaultError> {
+    // ── Issue #470: Cross-Pool Identity ──────────────────────────────────────
+
+    /// Link user's address across multiple pool deployments (max 10 pools).
+    pub fn register_cross_pool_identity(
+        env: Env,
+        user: Address,
+        pools: Vec<Address>,
+    ) -> Result<(), VaultError> {
         user.require_auth();
-        let cooldown: u32 = env
-            .storage()
-            .instance()
-            .get(&DataKey::CooldownPeriod)
-            .unwrap_or(0);
-        let pos_opt: Option<UnbondingPosition> = env
-            .storage()
-            .persistent()
-            .get(&DataKey::UnbondingPosition(user.clone()));
-        let pos = match pos_opt {
-            Some(p) => p,
-            None => return Err(VaultError::PositionNotFound),
+
+        if pools.len() > crate::cross_pool_identity::MAX_LINKED_POOLS {
+            return Err(VaultError::MaxPositionsReached);
+        }
+        crate::vec_unique::ensure_unique_addresses(&pools)
+            .map_err(crate::vec_unique::into_vault_error)?;
+
+        let identity = crate::cross_pool_identity::CrossPoolIdentity {
+            linked_pools: pools,
+            total_staked_all_pools: 0,
+            last_synced_at: 0,
         };
-        let current_ledger = env.ledger().sequence();
-        if cooldown > 0 {
-            let ready_ledger = pos.unbonding_since.saturating_add(cooldown);
-            if current_ledger < ready_ledger {
-                return Err(VaultError::UseCooldownFlow);
-            }
-        }
-
-        // transfer tokens to user and remove unbonding record
-        let token_addr = Self::token_address(&env)?;
-        let token_client = token::Client::new(&env, &token_addr);
-        token_client.transfer(&env.current_contract_address(), &user, &pos.amount);
-
-        env.storage()
-            .persistent()
-            .remove(&DataKey::UnbondingPosition(user.clone()));
-        // Issue #251: leave the exit queue now that this position is settled.
-        Self::remove_from_exit_queue(&env, &user);
-
-        Ok(pos.amount)
+        crate::cross_pool_identity::set_identity(&env, &user, &identity);
+        Ok(())
     }
 
-    /// Read-only: get pending unbonding position for a user
-    pub fn pending_unbonding(
-        env: Env,
-        user: Address,
-    ) -> Result<Option<UnbondingPosition>, VaultError> {
-        let pos_opt: Option<UnbondingPosition> = env
-            .storage()
-            .persistent()
-            .get(&DataKey::UnbondingPosition(user.clone()));
-        Ok(pos_opt)
-    }
+    /// Queries each linked pool's stake position for `user` and aggregates the total.
+    pub fn sync_cross_pool_stake(env: Env, user: Address) -> Result<i128, VaultError> {
+        let mut identity = crate::cross_pool_identity::get_identity(&env, &user)
+            .ok_or(VaultError::PositionNotFound)?;
 
-    // ── Issue #251: exit-queue priority bidding ─────────────────────────────
+        let mut total: i128 = 0;
+        let current_pool = env.current_contract_address();
+        let pool_count = identity.linked_pools.len();
 
-    fn add_to_exit_queue(env: &Env, user: &Address) {
-        let mut queue = balance::get_exit_queue(env);
-        if Self::queue_index_of(&queue, user).is_none() {
-            queue.push_back(user.clone());
-            balance::set_exit_queue(env, &queue);
-        }
-    }
-
-    fn remove_from_exit_queue(env: &Env, user: &Address) {
-        let queue = balance::get_exit_queue(env);
-        let mut updated = Vec::new(env);
-        let mut i = 0u32;
-        while i < queue.len() {
-            let addr = queue.get(i).unwrap();
-            if addr != *user {
-                updated.push_back(addr);
-            }
-            i += 1;
-        }
-        balance::set_exit_queue(env, &updated);
-    }
-
-    fn queue_index_of(queue: &Vec<Address>, user: &Address) -> Option<u32> {
-        let mut i = 0u32;
-        while i < queue.len() {
-            if queue.get(i).unwrap() == *user {
-                return Some(i);
-            }
-            i += 1;
-        }
-        None
-    }
-
-    /// The bid amount `user` placed via `bid_for_queue_priority()` at exactly
-    /// `ledger`, if any — used to order same-ledger bidders by amount
-    /// descending. Records are appended chronologically, so scanning
-    /// backward from the most recent and stopping at the first older ledger
-    /// is sufficient without walking the whole list.
-    fn latest_bid_this_ledger(
-        records: &Vec<PriorityBidRecord>,
-        user: &Address,
-        ledger: u32,
-    ) -> Option<i128> {
-        let mut i = records.len();
-        while i > 0 {
-            i -= 1;
-            let record = records.get(i).unwrap();
-            if record.ledger != ledger {
-                break;
-            }
-            if record.user == *user {
-                return Some(record.bid_amount);
-            }
-        }
-        None
-    }
-
-    /// Pay `bid_amount` reward tokens to jump to the front of the exit queue
-    /// (issue #251). `user` must currently have an active unbonding position
-    /// (i.e. have called `request_unstake` and not yet `execute_unstake`).
-    ///
-    /// Proceeds are distributed to every OTHER user currently in the queue,
-    /// proportionally to each recipient's own unbonding `amount` — the only
-    /// quantifiable stake each queued user has, and a reasonable proxy for
-    /// "compensation for a comparatively later position": someone unbonding
-    /// more is delayed by more value for the same one-slot wait. Rounding
-    /// remainder goes to the last recipient so no dust is lost. If the
-    /// bidder is the only one queued, the whole bid stays with the contract.
-    ///
-    /// **This moves queue *position* only.** There is no shared exit-queue
-    /// mechanism elsewhere in this contract gating *when* `execute_unstake`
-    /// succeeds — that remains governed purely by each user's own cooldown
-    /// timer (`unbonding_since` + the configured cooldown period),
-    /// independent of everyone else. Moving to position 1 does not change
-    /// when `user` can withdraw; it only changes the bookkeeping exposed via
-    /// `get_priority_bids()` / the exit queue's ordering.
-    ///
-    /// If multiple users bid within the same ledger, they're ordered among
-    /// themselves by bid amount descending (all still ahead of everyone
-    /// else), rather than strictly by call order.
-    ///
-    /// Reverts `ActionNotFound` (reused — no queued exit request exists for
-    /// `user`) if `user` has no active unbonding position. Reverts
-    /// `ZeroAmount` if `bid_amount <= 0`. Reverts `BidBelowMinimum` (reused)
-    /// if `bid_amount` is below the configured minimum.
-    pub fn bid_for_queue_priority(
-        env: Env,
-        user: Address,
-        bid_amount: i128,
-    ) -> Result<(), VaultExtError> {
-        user.require_auth();
-
-        if bid_amount <= 0 {
-            return Err(VaultExtError::ZeroAmount);
-        }
-        let min_bid = balance::get_min_priority_bid(&env);
-        if bid_amount < min_bid {
-            return Err(VaultExtError::BidBelowMinimum);
-        }
-
-        let mut queue = balance::get_exit_queue(&env);
-        let current_index =
-            Self::queue_index_of(&queue, &user).ok_or(VaultExtError::ActionNotFound)?;
-        let previous_position = current_index + 1;
-
-        // Collect every other queued user's unbonding amount as their
-        // distribution weight, before moving any tokens.
-        let mut recipients: Vec<(Address, i128)> = Vec::new(&env);
-        let mut total_weight: i128 = 0;
-        let mut i = 0u32;
-        while i < queue.len() {
-            let addr = queue.get(i).unwrap();
-            if addr != user {
-                let pos_opt: Option<UnbondingPosition> = env
-                    .storage()
-                    .persistent()
-                    .get(&DataKey::UnbondingPosition(addr.clone()));
-                if let Some(pos) = pos_opt {
-                    if pos.amount > 0 {
-                        total_weight = total_weight
-                            .checked_add(pos.amount)
-                            .ok_or(VaultExtError::ArithmeticError)?;
-                        recipients.push_back((addr, pos.amount));
+        for pool in identity.linked_pools.iter() {
+            if pool == current_pool {
+                let own_stake = balance::get_shares(&env, &user);
+                total = total.saturating_add(own_stake);
+            } else {
+                let pool_client = crate::interface::IStakingPoolClient::new(&env, &pool);
+                if let Ok(Ok(staked)) = pool_client.try_staked_amount(&user) {
+                    if staked > 0 {
+                        total = total.saturating_add(staked);
+                    }
+                } else {
+                    let vault_client = VaultContractClient::new(&env, &pool);
+                    if let Ok(Ok(shares)) = vault_client.try_shares_of(&user) {
+                        if shares > 0 {
+                            total = total.saturating_add(shares);
+                        }
                     }
                 }
             }
-            i += 1;
         }
 
-        let token_addr = Self::token_address(&env)?;
-        let token_client = token::Client::new(&env, &token_addr);
-        token_client.transfer(&user, &env.current_contract_address(), &bid_amount);
+        identity.total_staked_all_pools = total;
+        identity.last_synced_at = env.ledger().sequence();
+        crate::cross_pool_identity::set_identity(&env, &user, &identity);
 
-        if total_weight > 0 {
-            let mut distributed: i128 = 0;
-            let mut j = 0u32;
-            while j < recipients.len() {
-                let (addr, weight) = recipients.get(j).unwrap();
-                let share = if j + 1 == recipients.len() {
-                    // Last recipient takes the remainder so integer-division
-                    // rounding never leaves dust stuck in the contract.
-                    bid_amount - distributed
-                } else {
-                    bid_amount
-                        .checked_mul(weight)
-                        .ok_or(VaultExtError::ArithmeticError)?
-                        .checked_div(total_weight)
-                        .ok_or(VaultExtError::ArithmeticError)?
-                };
-                if share > 0 {
-                    token_client.transfer(&env.current_contract_address(), &addr, &share);
-                    distributed = distributed
-                        .checked_add(share)
-                        .ok_or(VaultExtError::ArithmeticError)?;
-                }
-                j += 1;
-            }
+        env.events().publish(
+            (symbol_short!("id_synced"), user),
+            (total, pool_count, env.ledger().sequence()),
+        );
+
+        Ok(total)
+    }
+
+    /// Read-only query for a user's cross-pool identity.
+    pub fn get_cross_pool_identity(
+        env: Env,
+        user: Address,
+    ) -> Option<crate::cross_pool_identity::CrossPoolIdentity> {
+        crate::cross_pool_identity::get_identity(&env, &user)
+    }
+
+    /// Read-only query for the total stake aggregated across all linked pools.
+    pub fn get_cross_pool_total_staked(env: Env, user: Address) -> i128 {
+        match crate::cross_pool_identity::get_identity(&env, &user) {
+            Some(identity) => identity.total_staked_all_pools,
+            None => balance::get_shares(&env, &user),
         }
+    }
 
-        // Move the bidder to the front, honoring same-ledger tie-break by
-        // bid amount descending against whoever else already bid this ledger.
-        queue.remove(current_index);
-        let current_ledger = env.ledger().sequence();
-        let mut records = balance::get_priority_bids(&env);
-        let mut insert_at = 0u32;
-        while insert_at < queue.len() {
-            let addr = queue.get(insert_at).unwrap();
-            match Self::latest_bid_this_ledger(&records, &addr, current_ledger) {
-                Some(existing_amount) if existing_amount >= bid_amount => insert_at += 1,
-                _ => break,
-            }
+    /// Admin config: enable or disable cross-pool total stake weighting for governance voting.
+    pub fn set_cross_pool_governance_weight(
+        env: Env,
+        admin: Address,
+        enabled: bool,
+    ) -> Result<(), VaultError> {
+        let stored_admin = admin::get_admin(&env)?;
+        if admin != stored_admin {
+            return Err(VaultError::Unauthorized);
         }
-        queue.insert(insert_at, user.clone());
-        balance::set_exit_queue(&env, &queue);
+        admin.require_auth();
 
-        if records.len() >= MAX_PRIORITY_BID_RECORDS {
-            records.remove(0);
-        }
-        records.push_back(PriorityBidRecord {
-            user: user.clone(),
-            bid_amount,
-            previous_position,
-            ledger: current_ledger,
-        });
-        balance::set_priority_bids(&env, &records);
-
-        events::priority_bid_placed(&env, &user, bid_amount, previous_position, current_ledger);
+        crate::cross_pool_identity::set_governance_weight_enabled(&env, enabled);
         Ok(())
     }
 
-    /// Admin: set the minimum `bid_for_queue_priority()` amount. `0`
-    /// (the default) disables the minimum. Takes no explicit `admin`
-    /// parameter, matching this contract's other admin setters (e.g.
-    /// `set_lock_period`) — the caller is authenticated via the stored
-    /// admin address, not a passed-in one.
-    pub fn set_min_priority_bid(env: Env, amount: i128) -> Result<(), VaultExtError> {
-        admin::require_admin(&env)?;
-        if amount < 0 {
-            return Err(VaultExtError::ZeroAmount);
+    /// Read-only query for the governance weight config flag.
+    pub fn get_cross_pool_governance_weight(env: Env) -> bool {
+        crate::cross_pool_identity::is_governance_weight_enabled(&env)
+    }
+
+    pub fn set_unstake_fee_bps(env: Env, admin: Address, bps: u32) -> Result<(), VaultError> {
+        let stored_admin = admin::get_admin(&env)?;
+        if admin != stored_admin {
+            return Err(VaultError::Unauthorized);
         }
-        balance::set_min_priority_bid(&env, amount);
+        admin.require_auth();
+        // Routes through the ceiling check (MAX_FEE_BPS) and notice-period
+        // gate: increases are queued; decreases apply immediately.
+        crate::fee_change_notice::propose_fee_change(&env, bps)?;
         Ok(())
     }
 
-    /// Read-only: the currently configured minimum priority bid.
-    pub fn get_min_priority_bid(env: Env) -> i128 {
-        balance::get_min_priority_bid(&env)
+    pub fn get_unstake_fee_bps(env: Env) -> u32 {
+        balance::get_unstake_fee_bps(&env)
     }
 
-    /// Read-only: all recorded priority bids, oldest first, capped at
-    /// `MAX_PRIORITY_BID_RECORDS` entries (oldest evicted once full). Public
-    /// like every other read-only query in this contract (e.g.
-    /// `get_auction_bids`) rather than admin-gated, despite the issue
-    /// describing it as an "admin" query — no other read-only query in this
-    /// contract requires admin auth to call.
-    pub fn get_priority_bids(env: Env) -> Vec<PriorityBidRecord> {
-        balance::get_priority_bids(&env)
+    pub fn get_reward_pool_balance(env: Env) -> i128 {
+        balance::get_reward_pool_balance(&env)
     }
 
-    /// Read-only: the current exit-queue order (front to back).
-    pub fn get_exit_queue(env: Env) -> Vec<Address> {
-        balance::get_exit_queue(&env)
+    pub fn set_treasury_contribution_bps(
+        env: Env,
+        admin: Address,
+        bps: u32,
+    ) -> Result<(), VaultError> {
+        crate::community_treasury::set_treasury_contribution_bps(&env, &admin, bps)
     }
 
-    /// Query the current withdrawal limit per transaction.
-    pub fn get_withdrawal_limit(env: Env) -> Result<i128, VaultError> {
-        let _ = admin::get_admin(&env)?;
-        Ok(balance::get_withdrawal_limit(&env).unwrap_or(0))
+    pub fn get_community_treasury_balance(env: Env) -> i128 {
+        crate::community_treasury::get_community_treasury_balance(&env)
     }
 
-    /// Admin: set the lock-up period in ledgers.
-    pub fn set_lock_period(env: Env, ledgers: u32) -> Result<(), VaultError> {
-        admin::require_admin(&env)?;
-        env.storage().instance().set(&DataKey::LockPeriod, &ledgers);
-        let admin = admin::get_admin(&env)?;
-        events::admin_action_set_lock_period(&env, &admin, ledgers);
-        balance::increment_admin_action_count(&env);
-        Ok(())
+    /// Read-only: tracked treasury balance for a specific token (issue #945).
+    pub fn get_treasury_balance(env: Env, token: Address) -> i128 {
+        balance::get_treasury_balance(&env, &token)
     }
 
-    /// Admin: set the early exit penalty in basis points (max 2000 bps).
-    pub fn set_early_exit_penalty_bps(env: Env, bps: u32) -> Result<(), VaultError> {
-        admin::require_admin(&env)?;
-        if bps > 2000 {
-            return Err(VaultError::InvalidPenaltyBps);
+    /// Read-only: tokens with tracked treasury balances (issue #945).
+    /// Bounded by the number of distinct tokens routed to the treasury.
+    pub fn list_treasury_tokens(env: Env) -> Vec<Address> {
+        balance::list_treasury_tokens(&env)
+    }
+
+    /// Admin: withdraw a tracked treasury token balance to `to` (issue #945).
+    /// Limited to the tracked balance for `token`.
+    pub fn withdraw_treasury(
+        env: Env,
+        admin: Address,
+        token: Address,
+        amount: i128,
+        to: Address,
+    ) -> Result<(), VaultError> {
+        admin::require_admin_as(&env, &admin)?;
+        if amount <= 0 {
+            return Err(VaultError::ZeroAmount);
         }
-        env.storage()
-            .instance()
-            .set(&DataKey::EarlyExitPenaltyBps, &bps);
-        let admin = admin::get_admin(&env)?;
-        events::admin_action_set_early_exit_penalty(&env, &admin, bps);
-        balance::increment_admin_action_count(&env);
+        let tracked = balance::get_treasury_balance(&env, &token);
+        if amount > tracked {
+            return Err(VaultError::InsufficientRewardPool);
+        }
+
+        token::Client::new(&env, &token).transfer(
+            &env.current_contract_address(),
+            &to,
+            &amount,
+        );
+        balance::set_treasury_balance(&env, &token, tracked - amount);
+
+        let stake_token = Self::token_address(&env)?;
+        if token == stake_token {
+            let ct = crate::community_treasury::get_community_treasury_balance(&env);
+            crate::community_treasury::set_community_treasury_balance(
+                &env,
+                (ct - amount).max(0),
+            );
+        }
+
+        env.events().publish(
+            (Symbol::new(&env, "treas_wd"), admin.clone()),
+            (token, to, amount, env.ledger().sequence()),
+        );
         Ok(())
     }
 
-    /// Query the current lock-up configuration: (lock_period, early_exit_penalty_bps).
-    pub fn get_lock_config(env: Env) -> Result<(u32, u32), VaultError> {
-        let _ = admin::get_admin(&env)?;
-        let lock_period = env
-            .storage()
-            .instance()
-            .get(&DataKey::LockPeriod)
-            .unwrap_or(0);
-        let penalty_bps = env
-            .storage()
-            .instance()
-            .get(&DataKey::EarlyExitPenaltyBps)
-            .unwrap_or(0);
-        Ok((lock_period, penalty_bps))
+    pub fn get_spending_proposal(
+        env: Env,
+        proposal_id: u32,
+    ) -> Option<crate::community_treasury::SpendingProposal> {
+        crate::community_treasury::get_spending_proposal(&env, proposal_id)
     }
+
+    /// `purpose` is limited to `MAX_SPENDING_PURPOSE_LEN` bytes
+    /// (`DescriptionTooLong` otherwise).
+    pub fn propose_spending(
+        env: Env,
+        user: Address,
+        recipient: Address,
+        amount: i128,
+        purpose: String,
+        duration_ledgers: u32,
+    ) -> Result<u32, VaultError> {
+        if purpose.len() > MAX_SPENDING_PURPOSE_LEN {
+            return Err(VaultError::DescriptionTooLong);
+        }
+        crate::community_treasury::propose_spending(
+            &env,
+            &user,
+            recipient,
+            amount,
+            purpose,
+            duration_ledgers,
+        )
+    }
+
+    pub fn vote_spending(
+        env: Env,
+        user: Address,
+        proposal_id: u32,
+        support: bool,
+    ) -> Result<(), VaultError> {
+        crate::community_treasury::vote_spending(&env, &user, proposal_id, support)
+    }
+
+    pub fn execute_spending(env: Env, proposal_id: u32) -> Result<(), VaultError> {
+        crate::community_treasury::execute_spending(&env, proposal_id)
+    }
+
+    // ── Issue #469: Position Value Appreciation Log ──────────────────────────
 
     /// Admin: set the unstake fee in basis points charged on exit.
     ///
@@ -2181,30 +3200,36 @@ impl VaultContract {
     /// `UnstakeFeeTooHigh`.
     pub fn set_unstake_fee_bps(env: Env, admin: Address, bps: u32) -> Result<(), VaultError> {
         admin::require_admin_as(&env, &admin)?;
-        if bps > MAX_UNSTAKE_FEE_BPS {
-            return Err(VaultError::UnstakeFeeTooHigh);
-        }
-        balance::set_unstake_fee_bps(&env, bps);
+        // Routes through the ceiling check (MAX_FEE_BPS) and notice-period
+        // gate: increases are queued; decreases apply immediately.
+        crate::fee_change_notice::propose_fee_change(&env, bps)?;
         Ok(())
     }
 
-    /// Read-only query for the current unstake fee in basis points.
-    pub fn get_unstake_fee_bps(env: Env) -> u32 {
-        balance::get_unstake_fee_bps(&env)
+    /// Take a valuation snapshot of user's staking position (callable by owner or keeper).
+    pub fn take_value_snapshot(
+        env: Env,
+        user: Address,
+    ) -> Result<crate::position_value_appreciation_log::ValueSnapshot, VaultError> {
+        Ok(crate::position_value_appreciation_log::take_value_snapshot_inner(&env, &user))
     }
 
-    // ── Issue #180: protocol fee revenue counter ─────────────────────────────
+    /// Read-only query for a user's value appreciation history (up to 52 entries).
+    pub fn get_value_appreciation_log(
+        env: Env,
+        user: Address,
+    ) -> Vec<crate::position_value_appreciation_log::ValueSnapshot> {
+        crate::position_value_appreciation_log::get_appreciation_log(&env, &user)
+    }
 
-    /// Read-only lifetime total of protocol fees collected (e.g. unstake fees),
-    /// tracked separately from the reward pool balance. Cumulative — never
-    /// decremented, even after a treasury withdrawal. Defaults to 0.
-    pub fn get_protocol_fee_collected(env: Env) -> i128 {
-        balance::get_protocol_fee_collected(&env)
+    /// Read-only query for the total appreciation in basis points from first snapshot to latest.
+    pub fn get_total_appreciation_bps(env: Env, user: Address) -> i128 {
+        crate::position_value_appreciation_log::calculate_total_appreciation_bps(&env, &user)
     }
 
     // ── Issue #182: stake-event webhook URL config ───────────────────────────
 
-    /// Maximum length in characters for the stored webhook URL.
+    /// Maximum stored webhook URL length, in bytes (`MAX_WEBHOOK_URL_LENGTH`).
     const MAX_WEBHOOK_URL_LENGTH: u32 = 200;
 
     /// Admin: store an off-chain webhook URL for indexers/monitoring bots to
@@ -2236,221 +3261,127 @@ impl VaultContract {
         events::webhook_url_updated(&env, &admin, &None, env.ledger().sequence());
         Ok(())
     }
-
-    /// Admin: set the minimum stake. Zero disables the minimum.
-    pub fn set_min_stake(env: Env, amount: i128) -> Result<(), VaultError> {
-        admin::require_admin(&env)?;
-        if amount < 0 {
-            return Err(VaultError::ZeroAmount);
+    fn validate_rate_bps(rate_bps: u32) -> Result<(), VaultError> {
+        if rate_bps > balance::MAX_RATE_BPS {
+            return Err(VaultError::RateTooHigh);
         }
-        balance::set_min_stake(&env, amount);
-        let admin = admin::get_admin(&env)?;
-        events::admin_action_set_min_stake(&env, &admin, amount);
-        balance::increment_admin_action_count(&env);
         Ok(())
     }
 
-    /// Read-only minimum stake value.
-    pub fn get_min_stake(env: Env) -> Result<i128, VaultError> {
-        let _ = admin::get_admin(&env)?;
-        Ok(balance::get_min_stake(&env))
-    }
-
-    /// Admin: set the maximum TVL cap (in token units).
-    /// A cap of 0 means no limit.
-    pub fn set_pool_cap(env: Env, cap: i128) -> Result<(), VaultError> {
-        admin::require_admin(&env)?;
-        if cap < 0 {
-            return Err(VaultError::ZeroAmount);
+    fn build_position(env: &Env, user: &Address) -> Result<Option<StakePosition>, VaultError> {
+        let shares = balance::get_shares(env, user);
+        if shares == 0 {
+            return Ok(None);
         }
-        balance::set_pool_cap(&env, cap);
-        let admin = admin::get_admin(&env)?;
-        events::pool_cap_updated(&env, &admin, cap);
-        Ok(())
-    }
-
-    /// Read-only pool cap value.
-    /// Returns 0 if no cap is set (unlimited).
-    pub fn get_pool_cap(env: Env) -> Result<i128, VaultError> {
-        let _ = admin::get_admin(&env)?;
-        Ok(balance::get_pool_cap(&env))
-    }
-
-    // ── Issue #213: dynamic unstake fee ────────────────────────────────────────
-
-    /// Admin: configure the dynamic unstake fee model.
-    ///
-    /// Once set, `unstake` charges a fee that scales with pool utilization
-    /// instead of the static fee from `set_unstake_fee_bps`: below
-    /// `utilization_threshold_bps` the fee is `base_fee_bps`; above it, the fee
-    /// interpolates linearly up to `max_fee_bps` at 100% utilization. This
-    /// discourages large exits during high-demand periods and rewards patient
-    /// stakers. If no pool cap is set, utilization is always 0 and the fee is
-    /// always `base_fee_bps`.
-    ///
-    /// Reverts with `InvalidRate` if `base_fee_bps > max_fee_bps` or
-    /// `utilization_threshold_bps` exceeds 10 000 (100%).
-    pub fn set_dynamic_fee_config(
-        env: Env,
-        admin: Address,
-        base_fee_bps: u32,
-        max_fee_bps: u32,
-        utilization_threshold_bps: u32,
-    ) -> Result<(), VaultError> {
-        admin::require_admin_as(&env, &admin)?;
-        if base_fee_bps > max_fee_bps || utilization_threshold_bps > BOOST_BPS_BASE {
-            return Err(VaultError::InvalidRate);
-        }
-        let config = DynamicFeeConfig {
-            base_fee_bps,
-            max_fee_bps,
-            utilization_threshold_bps,
-        };
-        balance::set_dynamic_fee_config(&env, &config);
-        let admin = admin::get_admin(&env)?;
-        events::dynamic_fee_config_updated(
-            &env,
-            &admin,
-            base_fee_bps,
-            max_fee_bps,
-            utilization_threshold_bps,
-        );
-        Ok(())
-    }
-
-    /// Read-only query for pool utilization in basis points.
-    ///
-    /// Returns `total_staked * 10_000 / pool_cap`, or `0` if no pool cap is
-    /// set. No auth required.
-    pub fn get_pool_utilization_bps(env: Env) -> u32 {
-        Self::compute_pool_utilization_bps(&env)
-    }
-
-    /// Read-only query for the current unstake fee under the dynamic fee model.
-    ///
-    /// Returns `0` if no dynamic fee config has been set. No auth required.
-    pub fn get_current_dynamic_fee_bps(env: Env) -> u32 {
-        Self::compute_dynamic_fee_bps(&env)
-    }
-
-    /// Admin: set a short contact string (email, Discord handle, URL) that
-    /// users can query during emergencies such as pauses or exploits.
-    ///
-    /// Maximum length is 100 characters. Reverts with `DescriptionTooLong` if exceeded.
-    /// Emits `emergency_contact_updated` on every change.
-    pub fn set_emergency_contact(env: Env, contact: String) -> Result<(), VaultError> {
-        admin::require_admin(&env)?;
-        if contact.len() > 100 {
-            return Err(VaultError::DescriptionTooLong);
-        }
-        let key = Symbol::new(&env, "emg_contact");
-        env.storage().instance().set(&key, &contact);
-        let admin = admin::get_admin(&env)?;
-        events::emergency_contact_updated(&env, &admin, &contact);
-        balance::increment_admin_action_count(&env);
-        Self::append_changelog(
-            &env,
-            &admin,
-            String::from_str(&env, "emergency_contact_set"),
-            0,
-            0,
-        );
-        Ok(())
-    }
-
-    /// Read-only query for the emergency contact string.
-    ///
-    /// Returns `None` if no contact has been set yet.
-    pub fn get_emergency_contact(env: Env) -> Option<String> {
-        let key = Symbol::new(&env, "emg_contact");
-        env.storage().instance().get(&key)
-    }
-
-    /// Return all pool-level configuration in a single call.
-    ///
-    /// Reduces frontend RPC overhead by aggregating `admin`, `stake_token`,
-    /// `reward_token`, `reward_rate_bps`, and `paused` into one `PoolConfig`.
-    /// The shared state helpers below keep the storage layout and read logic in
-    /// one place so this query stays simple.
-    /// This is a pure read — no state is modified. Reverts with `NotInitialized`
-    /// if the contract has not yet been initialised.
-    pub fn get_pool_config(env: Env) -> Result<PoolConfig, VaultError> {
-        let admin = admin::get_admin(&env)?;
-        let token = Self::token_address(&env)?;
-        let reward_rate_bps = balance::get_reward_rate_bps(&env);
-        let paused = Self::paused(&env);
-        Ok(PoolConfig {
-            admin,
-            stake_token: token.clone(),
-            reward_token: token,
-            reward_rate_bps,
-            paused,
-        })
-    }
-
-    /// Issue #166: Return contract, admin, stake token, and reward token
-    /// addresses in a single call to minimize RPC overhead during integration.
-    pub fn get_contract_addresses(env: Env) -> Result<ContractAddresses, VaultError> {
-        let admin = admin::get_admin(&env)?;
-        let stake_token = Self::token_address(&env)?;
-        let reward_token = balance::get_reward_token(&env).unwrap_or(stake_token.clone());
-        Ok(ContractAddresses {
-            contract: env.current_contract_address(),
-            admin,
-            stake_token,
-            reward_token,
-        })
-    }
-
-    /// Issue #165: Pre-flight check for whether `user` has approved enough
-    /// stake token allowance for the contract to pull `amount` on stake.
-    /// Pure read — no auth, no state changes.
-    pub fn stake_token_approval_check(env: Env, user: Address, amount: i128) -> bool {
-        let stake_token = match Self::token_address(&env) {
-            Ok(t) => t,
-            Err(_) => return false,
-        };
-        let token_client = token::Client::new(&env, &stake_token);
-        let allowance = token_client.allowance(&user, &env.current_contract_address());
-        allowance >= amount
-    }
-
-    /// Issue #164: Lifetime cumulative reward payout counter. Never decreases.
-    pub fn get_total_ever_claimed(env: Env) -> i128 {
-        env.storage()
-            .instance()
-            .get(&DataKey::TotalEverClaimed)
-            .unwrap_or(0)
-    }
-
-    /// Issue #162: Estimate the ledger at which a user's lock period expires.
-    /// Returns `None` if no lock period is configured or the user has no position.
-    /// Returns the maturity ledger even if already past (lets frontends
-    /// distinguish "no lock" from "lock already expired").
-    pub fn get_position_maturity_ledger(env: Env, user: Address) -> Option<u32> {
-        let lock_period: u32 = env
-            .storage()
-            .instance()
-            .get(&DataKey::LockPeriod)
-            .unwrap_or(0);
-        if lock_period == 0 {
-            return None;
-        }
-        let staked_at: Option<u32> = env
+        let total_shares = balance::get_total_shares(env);
+        let total_deposited = balance::get_total_deposited(env);
+        let amount = balance::shares_to_amount_with_decimals(
+            total_shares,
+            total_deposited,
+            shares,
+            balance::get_stake_decimals(env),
+        )
+            .ok_or(VaultError::ArithmeticError)?;
+        let staked_at_ledger = env
             .storage()
             .persistent()
-            .get(&DataKey::StakedAtLedger(user));
-        staked_at.map(|s| s.saturating_add(lock_period))
+            .get::<_, u32>(&DataKey::StakedAtLedger(user.clone()))
+            .unwrap_or(0);
+        let last_claim_ledger = balance::get_last_claim_ledger(env, user);
+        Ok(Some(StakePosition {
+            amount,
+            staked_at_ledger,
+            last_claim_ledger,
+        }))
+    }
+
+    fn pending_reward(env: &Env, user: &Address) -> Result<i128, VaultError> {
+        let shares = balance::get_shares(env, user);
+        if shares == 0 {
+            return Ok(0);
+        }
+        let accrued = balance::get_accrued_reward(env, user);
+        Ok(accrued)
+    }
+
+    fn pay_referral_bonus(
+        env: &Env,
+        referrer: &Address,
+        referee: &Address,
+        deposit_amount: i128,
+    ) -> Result<(), VaultError> {
+        if referrer == referee {
+            return Err(VaultError::InvalidAddress);
+        }
+        let registry = balance::get_referral_registry(env);
+        if !registry.iter().any(|registered| &registered == referrer) {
+            return Err(VaultError::PositionNotFound);
+        }
+
+        let referrer_bps: u32 = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("ref_rb"))
+            .unwrap_or(0);
+        let referee_bps: u32 = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("ref_fb"))
+            .unwrap_or(0);
+        let bonus = |bps: u32| {
+            deposit_amount
+                .checked_mul(bps as i128)
+                .and_then(|value| value.checked_div(crate::constants::BPS_DENOMINATOR))
+                .ok_or(VaultError::ArithmeticError)
+        };
+        let referrer_bonus = bonus(referrer_bps)?;
+        let referee_bonus = bonus(referee_bps)?;
+        let total_bonus = referrer_bonus
+            .checked_add(referee_bonus)
+            .ok_or(VaultError::ArithmeticError)?;
+        let reward_pool = balance::get_reward_pool_balance(env);
+        if total_bonus > reward_pool {
+            return Err(VaultError::InsufficientRewardPool);
+        }
+
+        if total_bonus > 0 {
+            let reward_token = Self::reward_token_address(env)?;
+            let client = token::Client::new(env, &reward_token);
+            let pool_address = env.current_contract_address();
+            if client.balance(&pool_address) < total_bonus {
+                return Err(VaultError::InsufficientRewardPool);
+            }
+            if referee_bonus > 0 {
+                client.transfer(&pool_address, referee, &referee_bonus);
+            }
+            balance::set_reward_pool_balance(env, reward_pool - total_bonus);
+        }
+
+        balance::set_referrer_of(env, referee, referrer);
+        balance::add_referee(env, referrer, referee);
+        let mut stats = balance::get_referral_stats(env, referrer);
+        stats.total_referred_deposits = stats
+            .total_referred_deposits
+            .checked_add(deposit_amount)
+            .ok_or(VaultError::ArithmeticError)?;
+        stats.referee_count = stats.referee_count.saturating_add(1);
+        stats.earned = stats
+            .earned
+            .checked_add(referrer_bonus)
+            .ok_or(VaultError::ArithmeticError)?;
+        balance::set_referral_stats(env, referrer, &stats);
+        events::referral_bonus_paid(
+            env,
+            referrer,
+            referee,
+            referrer_bonus,
+            referee_bonus,
+            env.ledger().sequence(),
+        );
+        Ok(())
     }
 
     /// Admin: set the per-user reward claim cap and rolling window size.
-    ///
-    /// `max_amount` is the maximum cumulative reward any single user may claim
-    /// within a window of `window_ledgers` ledgers. Pass `0` for `max_amount`
-    /// to disable the cap entirely. The window resets automatically once
-    /// `current_ledger > window_started_at + window_ledgers`.
-    ///
-    /// Unclaimed remainder accrues into the next window — it is never lost.
     pub fn set_claim_cap(
         env: Env,
         admin: Address,
@@ -2466,221 +3397,204 @@ impl VaultContract {
         Ok(())
     }
 
-    /// Read-only query: return the current claim window state for a user.
-    ///
-    /// Returns `None` when the user has never claimed or the cap is disabled.
-    /// Frontend can use this to show how much of the cap has been consumed and
-    /// when the window resets.
-    pub fn get_claim_window(env: Env, user: Address) -> Option<ClaimWindow> {
-        balance::get_user_claim_window(&env, &user)
+    fn normalize_to_reward_decimals(env: &Env, amount: i128) -> Result<i128, VaultError> {
+        let stake_dec = balance::get_stake_decimals(env);
+        let reward_dec = balance::get_reward_decimals(env);
+        if stake_dec == reward_dec {
+            return Ok(amount);
+        }
+        if reward_dec > stake_dec {
+            let factor = 10i128.pow(reward_dec - stake_dec);
+            amount
+                .checked_mul(factor)
+                .ok_or(VaultError::ArithmeticError)
+        } else {
+            let factor = 10i128.pow(stake_dec - reward_dec);
+            Ok(amount / factor)
+        }
     }
 
-    /// Admin: set the base reward APR in basis points.
-    pub fn set_reward_rate_bps(env: Env, rate_bps: u32) -> Result<(), VaultError> {
-        admin::require_admin(&env)?;
-        let is_epoch_mode = env
+    /// Revert with `VaultPaused` if any function-group bit in `bits` is paused
+    /// (see `pause_mask`). A full `pause()` sets every bit.
+    fn require_not_paused(env: &Env, bits: u32) -> Result<(), VaultError> {
+        crate::pause_mask::require_not_paused(env, bits)
+    }
+
+    /// Issue #525: reject new deposits once a graceful sunset has been started.
+    /// Withdrawals, `unstake_all` and claims deliberately stay open, and the
+    /// unstake fee is waived (see `do_unstake`/`withdraw_to`), so this is only
+    /// called from the deposit paths.
+    ///
+    /// Issue #705: withdraw-only mode blocks deposits through the same gate,
+    /// with the same `PoolShuttingDown` error (`VaultError` has no free slot).
+    ///
+    /// Issue #833: pro-rata insolvency mode blocks deposits the same way, since
+    /// new capital must not be diluted by a haircut it never agreed to.
+    fn require_no_sunset(env: &Env) -> Result<(), VaultError> {
+        if balance::get_sunset_exit_deadline(env).is_some()
+            || withdraw_only_mode::is_active(env)
+            || crate::insolvency_mode::is_active(env)
+        {
+            return Err(VaultError::PoolShuttingDown);
+        }
+        // Issue #868: bank the management fee before any share pricing, so the
+        // new depositor buys in at a price that already includes it.
+        crate::management_fee::accrue_and_mint(env);
+        // Issue #869: a closing or matured fixed-term series stops accepting
+        // deposits.
+        crate::vault_series::require_deposit_allowed(env);
+        // Issue #870: honour the configured scheduled deposit windows.
+        crate::deposit_windows::require_open(env);
+        Ok(())
+    }
+
+    fn require_not_stopped(env: &Env) -> Result<(), VaultError> {
+        if env.storage().instance().has(&DataKey::Stopped)
+            && env
+                .storage()
+                .instance()
+                .get(&DataKey::Stopped)
+                .unwrap_or(false)
+        {
+            return Err(VaultError::ContractStopped);
+        }
+        if env.storage().instance().has(&symbol_short!("stopped"))
+            && env
+                .storage()
+                .instance()
+                .get(&symbol_short!("stopped"))
+                .unwrap_or(false)
+        {
+            return Err(VaultError::ContractStopped);
+        }
+        Ok(())
+    }
+
+    fn append_changelog(env: &Env, _admin: &Address, _change_type: String, _old: i128, _new: i128) {
+        let _ = env;
+    }
+
+    fn check_activation(_env: &Env) {}
+
+    fn maybe_activate_rewards(_env: &Env) {}
+
+    fn check_claim_rate_limit(_env: &Env, _user: &Address) {}
+
+    fn do_stake_inner(env: &Env, user: &Address, amount: i128, min_shares_out: i128) -> Result<i128, VaultError> {
+        // Issue #525: the `stake_and_claim` path must not slip past the sunset
+        // gate that `stake` applies.
+
+        let (p_dep, _) = crate::vault_extensions_490_493::VaultContract::get_pause_state(env.clone());
+        if p_dep { return Err(VaultError::VaultPaused); }
+        crate::address_blocklist::require_not_blocked(env, user)?;
+        Self::require_no_sunset(env)?;
+
+        if amount <= 0 {
+            return Err(VaultError::ZeroAmount);
+        }
+        // Issue #542: same seed gate as `stake` for the `stake_and_claim` path.
+        crate::vault_extensions_542_545::require_pool_seeded(env)?;
+        // Issue #568: same unique-depositor cap as `stake`, so the
+        // `stake_and_claim` path can't bypass it.
+        Self::register_depositor(env, user)?;
+        let token_addr: Address = env
             .storage()
             .instance()
-            .get(&DataKey::EpochMode)
-            .unwrap_or(false);
-        if is_epoch_mode && rate_bps > 0 {
-            return Err(VaultError::EpochModeConflict);
-        }
-        Self::validate_rate_bps(rate_bps)?; // Issue #72
-        let old_rate = balance::get_reward_rate_bps(&env);
-
-        // Issue #206: remember the pre-change rate so a single rollback can
-        // restore it without the admin needing to know/remember the old value.
-        balance::set_previous_rate(&env, old_rate);
-
-        // Append to rate history before changing rate
-        let current_ledger = env.ledger().sequence();
-        let mut history = balance::get_rate_history(&env);
-        history.push_back((current_ledger, old_rate));
-
-        // Cap history at 50 entries
-        while history.len() > balance::MAX_RATE_HISTORY_ENTRIES {
-            history.pop_front();
+            .get(&DataKey::Token)
+            .ok_or(VaultError::NotInitialized)?;
+        // Issue #512: credit what actually arrived, not the stated amount.
+        let amount = crate::transfer_safety::pull_tokens(env, &token_addr, user, amount)?;
+        let total_shares = balance::get_total_shares(env);
+        let total_deposited = balance::get_total_deposited(env);
+        let shares = balance::amount_to_shares_with_decimals(
+            total_shares,
+            total_deposited,
+            amount,
+            balance::get_stake_decimals(env),
+        )
+            .ok_or(VaultError::ArithmeticError)?;
+        if min_shares_out > 0 && shares < min_shares_out {
+            return Err(VaultError::InvalidRate);
         }
 
-        balance::set_rate_history(&env, &history);
+        // Issue #871: the launch bonus is minted on top of the base shares.
+        let shares = crate::early_bird::record_and_bonus(env, user, shares);
 
-        // Issue #124: also append to the rich rate history (max 20, sliding window).
-        let admin_for_history = admin::get_admin(&env)?;
-        let mut rich_history = balance::get_reward_rate_history(&env);
-        rich_history.push_back(RateHistoryEntry {
-            old_rate_bps: old_rate as i128,
-            new_rate_bps: rate_bps as i128,
-            changed_at_ledger: current_ledger,
-            changed_by: admin_for_history.clone(),
-        });
-        while rich_history.len() > balance::MAX_RICH_RATE_HISTORY {
-            rich_history.pop_front();
+        let cur = balance::get_shares(env, user);
+        balance::set_shares(env, user, cur + shares);
+        balance::set_total_shares(env, total_shares + shares);
+        balance::set_total_deposited(env, total_deposited.checked_add(amount).ok_or(VaultError::ArithmeticError)?);
+        if cur == 0 {
+            balance::register_staker(env, user);
         }
-        balance::set_reward_rate_history(&env, &rich_history);
-
-        balance::set_reward_rate_bps(&env, rate_bps);
-        // Issue #115: track the ledger of the most recent rate change for staker_count_at_rate.
-        balance::set_last_rate_change_ledger(&env, current_ledger);
-        events::rate_changed(&env, old_rate, rate_bps);
-        let admin = admin::get_admin(&env)?;
-        events::admin_action_set_reward_rate(&env, &admin, old_rate, rate_bps);
-        balance::increment_admin_action_count(&env);
-        // Issue #114: record this rate change in the on-chain changelog.
-        Self::append_changelog(
-            &env,
-            &admin,
-            String::from_str(&env, "rate_changed"),
-            old_rate as i128,
-            rate_bps as i128,
+        // Issue #548: same large-deposit lock as `stake`.
+        crate::vault_extensions_546_549::maybe_lock_deposit(env, user, amount, shares);
+        #[cfg(feature = "mirroring")]
+        crate::position_mirroring::maybe_mirror_action(env, user, symbol_short!("stake"), amount);
+        crate::activity_log::record(
+            env,
+            user,
+            crate::activity_log::ActivityKind::Deposit,
+            amount,
+            shares,
         );
-        Ok(())
+        // Issue #544: single-shot low-balance alert on state-changing calls.
+        crate::vault_extensions_542_545::check_and_emit_low_balance(env);
+        Ok(shares)
     }
 
-    /// Admin: undo the most recent `set_reward_rate_bps()` call, restoring
-    /// the rate that was in effect immediately before it (issue #206).
-    ///
-    /// Only one level of rollback is supported — the previous-rate slot is
-    /// cleared after use, so calling this twice in a row without an
-    /// intervening `set_reward_rate_bps()` reverts with `RollbackUnavailable`.
-    ///
-    /// Returns the restored rate in basis points.
-    ///
-    /// Takes no explicit `admin` parameter — like `set_reward_rate_bps()` and
-    /// every other admin-only entrypoint in this contract, it authenticates
-    /// whoever is *stored* as admin via `admin::require_admin()`, rather than
-    /// a caller-supplied address (which would let anyone pass a different
-    /// address and bypass the check).
-    pub fn rollback_last_rate_change(env: Env) -> Result<u32, VaultExtError> {
-        admin::require_admin(&env)?;
-
-        let restored_rate =
-            balance::get_previous_rate(&env).ok_or(VaultExtError::RollbackUnavailable)?;
-        let discarded_rate = balance::get_reward_rate_bps(&env);
-
-        balance::set_reward_rate_bps(&env, restored_rate);
-        balance::clear_previous_rate(&env);
-
-        events::rate_rolled_back(&env, restored_rate, discarded_rate);
-        Ok(restored_rate)
-    }
-
-    /// Read-only reward rate APR in basis points.
-    pub fn get_reward_rate_bps(env: Env) -> Result<u32, VaultError> {
-        let _ = admin::get_admin(&env)?;
-        Ok(balance::get_reward_rate_bps(&env))
-    }
-
-    /// Read-only: returns the current effective APR in basis points.
-    pub fn current_apr_bps(env: Env) -> u32 {
-        balance::get_reward_rate_bps(&env)
-    }
-
-    /// Read-only estimate of the compute cost `stake(user, amount)` would
-    /// incur (issue #204) — no auth, no state changes; only reads
-    /// `user`'s existing share balance to pick a path.
-    ///
-    /// `amount` isn't currently used by the estimate (both paths' cost is
-    /// dominated by fixed bookkeeping/storage writes rather than the staked
-    /// amount itself) but is kept in the signature per the issue's spec, so
-    /// a future refinement (e.g. accounting for boost-schedule segment count)
-    /// can use it without an interface change.
-    pub fn gas_estimate_stake(env: Env, user: Address, _amount: i128) -> u64 {
-        let has_existing_position = balance::get_shares(&env, &user) > 0;
-        if has_existing_position {
-            TOP_UP_COST
-        } else {
-            FIRST_STAKE_COST
+    pub(crate) fn do_unstake(env: &Env, staker: &Address, shares: i128) -> Result<i128, VaultError> {
+        if shares <= 0 {
+            return Err(VaultError::ZeroAmount);
         }
-    }
-
-    /// Admin: activate liquidity bootstrap mode (issue #202) — the reward
-    /// rate starts at `initial_rate_bps`, declines linearly over
-    /// `duration_ledgers`, and settles permanently at `base_rate_bps`
-    /// afterward.
-    ///
-    /// Note: the issue's own signature suggested `i128` for the two rate
-    /// parameters; every reward rate elsewhere in this contract
-    /// (`set_reward_rate_bps`, `RewardRateBps`, etc.) is `u32` basis points,
-    /// so `u32` is used here too for consistency — an `i128` rate would
-    /// require converting at every call site that reads it back out.
-    pub fn start_bootstrap(
-        env: Env,
-        initial_rate_bps: u32,
-        base_rate_bps: u32,
-        duration_ledgers: u32,
-    ) -> Result<(), VaultExtError> {
-        admin::require_admin(&env)?;
-        if initial_rate_bps < base_rate_bps {
-            return Err(VaultExtError::InvalidBootstrapConfig);
+        // Issue #868: bank the management fee before pricing the exit.
+        crate::management_fee::accrue_and_mint(env);
+        // Issue #869: a fixed-term series blocks exits until it matures.
+        crate::vault_series::require_withdraw_allowed(env);
+        Self::require_not_paused(env, crate::pause_mask::PAUSE_WITHDRAW)?;
+        if Self::get_lock_status(env.clone(), staker.clone()).is_some() {
+            return Err(VaultError::UseCooldownFlow);
         }
-
-        let started_at = env.ledger().sequence();
-        let config = BootstrapConfig {
-            initial_rate: initial_rate_bps,
-            base_rate: base_rate_bps,
-            started_at,
-            duration: duration_ledgers,
-        };
-        balance::set_bootstrap_config(&env, &config);
-        balance::set_reward_rate_bps(&env, initial_rate_bps);
-
-        events::bootstrap_started(&env, initial_rate_bps, base_rate_bps, duration_ledgers);
-        Ok(())
-    }
-
-    /// Read-only: the currently configured bootstrap schedule, if active.
-    pub fn get_bootstrap_config(env: Env) -> Option<BootstrapConfig> {
-        balance::get_bootstrap_config(&env)
-    }
-
-    /// Read-only: the bootstrap-adjusted reward rate (basis points) that
-    /// would apply at `ledger` — linearly interpolated between
-    /// `initial_rate` (at `started_at`) and `base_rate` (at
-    /// `started_at + duration`), clamped to `base_rate` outside that window.
-    /// Falls back to the plain `reward_rate_bps()` when no bootstrap is
-    /// configured.
-    pub fn get_effective_rate_at(env: Env, ledger: u32) -> i128 {
-        Self::effective_rate_at_ledger(&env, ledger) as i128
-    }
-
-    fn effective_rate_at_ledger(env: &Env, ledger: u32) -> u32 {
-        let config = match balance::get_bootstrap_config(env) {
-            Some(c) => c,
-            None => return balance::get_reward_rate_bps(env),
-        };
-
-        let end = config.started_at.saturating_add(config.duration);
-        if config.duration == 0 || ledger >= end {
-            return config.base_rate;
+        if crate::vault_extensions_502_505::is_withdrawal_queue_enabled(env) {
+            // Deduct shares so they can't queue the same shares twice, but don't pay out.
+            let user_shares = balance::get_shares(env, staker);
+            if user_shares < shares {
+                return Err(VaultError::InsufficientShares);
+            }
+            crate::vault_extensions_502_505::enqueue_withdrawal(env, staker.clone(), shares);
+            balance::set_shares(env, staker, user_shares - shares);
+            return Ok(0); // Payout is deferred
         }
-        if ledger <= config.started_at {
-            return config.initial_rate;
-        }
-
-        let elapsed = (ledger - config.started_at) as u64;
-        let total = config.duration as u64;
-        let decline = (config.initial_rate - config.base_rate) as u64;
-        let interpolated = decline * elapsed / total;
-        config.initial_rate - interpolated as u32
-    }
-
-    /// If a bootstrap is active and its window has fully elapsed, settle the
-    /// rate permanently at `base_rate` and clear the config so future calls
-    /// take the cheap `reward_rate_bps()` path. Called from `accrue_rewards`
-    /// *after* that call's own reward computation, so the computation for
-    /// the very call that crosses the boundary still sees the bootstrap
-    /// config it needs for a correct time-weighted result (see
-    /// `effective_rate_bps_for_window`).
-    fn maybe_settle_bootstrap(env: &Env) {
-        if let Some(config) = balance::get_bootstrap_config(env) {
-            let end = config.started_at.saturating_add(config.duration);
-            if env.ledger().sequence() >= end {
-                balance::set_reward_rate_bps(env, config.base_rate);
-                balance::clear_bootstrap_config(env);
-                events::bootstrap_ended(env, config.base_rate);
+        let total_shares = balance::get_total_shares(env);
+        let total_deposited = balance::get_total_deposited(env);
+        // Issue #833: in insolvency mode the exit is priced at the pro-rata
+        // rate (assets / total_shares) so every withdrawer shares the
+        // shortfall; otherwise the principal-backed conversion applies.
+        let amount = crate::insolvency_mode::redemption_amount(env, shares)
+            .ok_or(VaultError::ArithmeticError)?;
+        let token_addr = Self::token_address(env)?;
+        let token_client = token::Client::new(env, &token_addr);
+        #[cfg(feature = "strategies")]
+        {
+            let current_idle = token_client.balance(&env.current_contract_address());
+            if current_idle < amount {
+                let needed = amount - current_idle;
+                let _ = crate::vault_extensions_765_768::pull_from_strategies(env, needed);
             }
         }
+        token_client.transfer(&env.current_contract_address(), staker, &amount);
+        balance::set_shares(env, staker, user_shares - shares);
+        balance::set_total_shares(env, total_shares - shares);
+        balance::set_total_deposited(env, total_deposited - amount);
+        // Issue #453: trigger mirroring for unstake
+        #[cfg(feature = "mirroring")]
+        crate::position_mirroring::maybe_mirror_action(
+            env,
+            staker,
+            symbol_short!("unstake"),
+            amount,
+        );
+        Ok(amount)
     }
 
     /// Time-weighted average reward rate (basis points) across
@@ -2698,17 +3612,23 @@ impl VaultContract {
     // ── Issue #231: Halving Schedule ──────────────────────────────────────────
 
     /// Admin: set the halving schedule for reward rate reduction.
-    /// `interval_ledgers` specifies how often rewards halve.
-    /// `floor_rate_bps` is the minimum rate enforced after halving.
+    /// `interval_ledgers` specifies how often the rate is reduced.
+    /// `reduction_bps` is the share of the current rate removed at each
+    /// interval (issue #701), between `1` and `10_000`; `5_000` is a classic
+    /// halving. `floor_rate_bps` is the minimum rate enforced after reductions.
     pub fn set_halving_schedule(
         env: Env,
         admin: Address,
         interval_ledgers: u32,
+        reduction_bps: u32,
         floor_rate_bps: i128,
     ) -> Result<(), VaultError> {
         admin::require_admin_as(&env, &admin)?;
         if interval_ledgers == 0 {
             return Err(VaultError::ZeroAmount);
+        }
+        if reduction_bps == 0 || reduction_bps > BOOST_BPS_BASE {
+            return Err(VaultError::InvalidRate);
         }
         if floor_rate_bps < 0 {
             return Err(VaultError::ZeroAmount);
@@ -2720,6 +3640,7 @@ impl VaultContract {
             floor_rate_bps,
         };
         balance::set_halving_config(&env, &config);
+        balance::set_halving_reduction_bps(&env, reduction_bps);
         Ok(())
     }
 
@@ -3250,6 +4171,7 @@ impl VaultContract {
     /// refers B, then B refers A).
     ///
     /// `root` is always returned, even with no referrals of its own.
+    #[cfg(feature = "referrals")]
     pub fn referral_tree_data(
         env: Env,
         root: Address,
@@ -3310,8 +4232,8 @@ impl VaultContract {
             address: address.clone(),
             parent: parent.clone(),
             level,
-            referred_count: stats.referral_count,
-            total_referred_stake: stats.total_referred_stake,
+            referred_count: stats.referee_count,
+            total_referred_stake: stats.total_referred_deposits,
         }
     }
 
@@ -3643,6 +4565,9 @@ impl VaultContract {
         let shares = balance::amount_to_shares(total_shares, total_deposited, amount)
             .ok_or(VaultExtError::ArithmeticError)?;
 
+        // Issue #871: the launch bonus is minted on top of the base shares.
+        let shares = crate::early_bird::record_and_bonus(env, staker, shares);
+
         balance::set_shares(env, staker, current_shares + shares);
         balance::set_total_shares(env, total_shares + shares);
         balance::set_total_deposited(env, total_deposited + amount);
@@ -3701,8 +4626,9 @@ impl VaultContract {
         Ok(())
     }
 
-    fn effective_rate_bps_for_window(env: &Env, start_ledger: u32, end_ledger: u32) -> u32 {
-        let base_rate = balance::get_reward_rate_bps(env);
+    fn effective_rate_bps_for_window(env: &Env, user: &Address, start_ledger: u32, end_ledger: u32) -> u32 {
+        let current_shares = balance::get_shares(env, user);
+        let base_rate = balance::get_effective_rate(env, current_shares);
         if end_ledger <= start_ledger {
             return base_rate;
         }
@@ -3847,6 +4773,7 @@ impl VaultContract {
         let admin_actual = admin::get_admin(&env)?;
         events::admin_action_fund_reward_pool(&env, &admin_actual, amount);
         balance::increment_admin_action_count(&env);
+        crate::ttl_management::bump(&env);
 
         Ok(())
     }
@@ -3878,7 +4805,7 @@ impl VaultContract {
         if bps == 0 || reward == 0 {
             return (reward, 0);
         }
-        let user_reward = reward.saturating_mul(10_000 - bps as i128) / 10_000;
+        let user_reward = reward.saturating_mul(crate::constants::BPS_DENOMINATOR - bps as i128) / crate::constants::BPS_DENOMINATOR;
         let insurance_portion = reward - user_reward;
         (user_reward, insurance_portion)
     }
@@ -4347,7 +5274,11 @@ impl VaultContract {
         amount: i128,
     ) -> Result<i128, VaultError> {
         delegate.require_auth();
+        crate::address_blocklist::require_not_blocked(&env, &delegate)?;
+        crate::address_blocklist::require_not_blocked(&env, &beneficiary)?;
         Self::require_not_paused(&env)?;
+        // Issue #705: no inflows while the pool is withdraw-only.
+        Self::require_no_sunset(&env)?;
 
         if amount <= 0 {
             return Err(VaultError::ZeroAmount);
@@ -4399,6 +5330,9 @@ impl VaultContract {
 
         let shares = balance::amount_to_shares(total_shares, total_deposited, amount)
             .ok_or(VaultError::ArithmeticError)?;
+
+        // Issue #871: the launch bonus is credited to the beneficiary position.
+        let shares = crate::early_bird::record_and_bonus(&env, &beneficiary, shares);
 
         let token_client = token::Client::new(&env, &token_addr);
         token_client.transfer(&delegate, &env.current_contract_address(), &amount);
@@ -4952,9 +5886,10 @@ impl VaultContract {
 
     /// Admin schedules a new season: a `[starts_at, ends_at)` ledger window
     /// during which the reward rate is multiplied by `multiplier_bps`
-    /// (issue #276). Max `MAX_SEASONS` (10) scheduled at once. Reverts with
-    /// `SeasonOverlap` if the range overlaps any existing season — only one
-    /// season may be active at a time.
+    /// (issue #276). Max `MAX_SEASONS` (10) scheduled at once; `name` is
+    /// limited to `MAX_SEASON_NAME_LEN` bytes. Reverts with `InvalidSeasonConfig`
+    /// if the name or time/rate configuration is invalid, and `SeasonOverlap`
+    /// if the range overlaps any existing season.
     pub fn add_season(
         env: Env,
         admin: Address,
@@ -5033,8 +5968,10 @@ impl VaultContract {
     /// but starts fresh on reward accrual. Recipient must have no active staking position.
     pub fn transfer_position(env: Env, from: Address, to: Address) -> Result<(), VaultError> {
         from.require_auth();
-        Self::require_not_paused(&env)?;
+        Self::require_not_paused(&env, crate::pause_mask::PAUSE_TRANSFER)?;
 
+        crate::address_blocklist::require_not_blocked(&env, &from)?;
+        crate::address_blocklist::require_not_blocked(&env, &to)?;
         let from_shares = balance::get_shares(&env, &from);
         if from_shares == 0 {
             return Err(VaultError::PositionNotFound);
@@ -5102,13 +6039,28 @@ impl VaultContract {
         to: Address,
     ) -> Result<(), VaultError> {
         from.require_auth();
-        Self::require_not_paused(&env)?;
+        Self::move_position_with_rewards(&env, &from, &to)
+    }
 
-        let from_shares = balance::get_shares(&env, &from);
+    /// Move `from`'s whole position and accrued reward state to `to` without
+    /// requiring `from`'s authorization. Shared by
+    /// `transfer_position_with_rewards` (which authorizes `from` first) and
+    /// `claim_inheritance` (issue #707, authorized by the inactivity rule).
+    fn move_position_with_rewards(
+        env: &Env,
+        from: &Address,
+        to: &Address,
+    ) -> Result<(), VaultError> {
+        crate::address_blocklist::require_not_blocked(env, from)?;
+        crate::address_blocklist::require_not_blocked(env, to)?;
+        let env = env.clone();
+        Self::require_not_paused(&env, crate::pause_mask::PAUSE_TRANSFER)?;
+
+        let from_shares = balance::get_shares(&env, from);
         if from_shares == 0 {
             return Err(VaultError::PositionNotFound);
         }
-        if balance::get_shares(&env, &to) > 0 {
+        if balance::get_shares(&env, to) > 0 {
             return Err(VaultError::RecipientAlreadyStaking);
         }
 
@@ -5489,10 +6441,11 @@ impl VaultContract {
 
     fn do_stake(env: &Env, staker: &Address, amount: i128) -> Result<i128, VaultError> {
         staker.require_auth();
+        crate::address_blocklist::require_not_blocked(env, staker)?;
         Self::require_not_stopped(env)?;
         Self::require_not_shutting_down(env)?;
         Self::require_not_sunsetting(env)?;
-        Self::require_not_paused(env)?;
+        Self::require_not_paused(env, crate::pause_mask::PAUSE_DEPOSIT)?;
         Self::check_stake_rate_limit(env, staker);
         // Issue #237: while auction mode is on, only auction winners may stake.
         Self::require_pool_spot(env, staker)?;
@@ -5593,6 +6546,9 @@ impl VaultContract {
             balance::amount_to_shares(adjusted_total_shares, adjusted_total_deposited, amount)
                 .ok_or(VaultError::ArithmeticError)?;
 
+        // Issue #871: the launch bonus is minted on top of the base shares.
+        let shares = crate::early_bird::record_and_bonus(env, staker, shares);
+
         let token_client = token::Client::new(env, &token_addr);
         token_client.transfer(staker, &env.current_contract_address(), &amount);
 
@@ -5682,8 +6638,49 @@ impl VaultContract {
         Ok(shares)
     }
 
+    /// Claim for `user` without their signature, for callers that have
+    /// already checked their own authorization (issue #698). Rewards are paid
+    /// by `do_claim` to `user`, never to the caller. Applies the same guard,
+    /// rate limit and large-claim queue as `claim`, so delegating a claim
+    /// cannot bypass them.
+    pub(crate) fn claim_for_user(env: &Env, user: &Address) -> Result<i128, VaultError> {
+        let _guard = ReentrancyGuard::new(env)?;
+        Self::check_claim_rate_limit(env, user);
+        if crate::mev_claim_protection::maybe_queue_large_claim(env, user)? {
+            balance::set_last_claim_action_ledger(env, user, env.ledger().sequence());
+            return Ok(0);
+        }
+        let result = Self::do_claim(env, user);
+        if result.is_ok() {
+            balance::set_last_claim_action_ledger(env, user, env.ledger().sequence());
+        }
+        result
+    }
+
     fn do_unstake(env: &Env, staker: &Address, shares: i128) -> Result<i128, VaultError> {
         staker.require_auth();
+        Self::do_unstake_to(env, staker, shares, staker)
+    }
+
+    /// Unstake logic shared by `do_unstake` and `withdraw_from` (issue #697).
+    ///
+    /// Burns `staker`'s `shares` and pays the proceeds to `recipient`. It does
+    /// not authenticate `staker`: callers must have authorized the call
+    /// themselves (the owner, or a spender holding a withdrawal allowance).
+    pub(crate) fn do_unstake_to(
+        env: &Env,
+        staker: &Address,
+        shares: i128,
+        recipient: &Address,
+    ) -> Result<i128, VaultError> {
+        // Issue #868: bank the management fee before pricing the exit so the
+        // leaving staker is diluted by exactly the fee owed.
+        crate::management_fee::accrue_and_mint(env);
+        // Issue #869: a fixed-term series blocks exits until it matures.
+        crate::vault_series::require_withdraw_allowed(env);
+        // Principal stays recoverable, but only to the owner's own address.
+        crate::address_blocklist::require_withdrawal_allowed(env, staker, recipient)?;
+        crate::withdrawal_allowlist::require_destination_allowed(env, staker, recipient)?;
         Self::maybe_emit_position_expired(env, staker);
 
         // Reject unstake if user has an outstanding debt NFT.
@@ -5696,7 +6693,7 @@ impl VaultContract {
             panic_with_error!(env, VaultError::ContractStopped);
         }
 
-        Self::require_not_paused(env)?;
+        Self::require_not_paused(env, crate::pause_mask::PAUSE_WITHDRAW)?;
         // Issue #235: credit vested smoothing before pricing the exit, so a
         // leaving staker is paid out at a share price that includes it.
         Self::settle_smoothing(env);
@@ -5707,7 +6704,8 @@ impl VaultContract {
             .instance()
             .get(&DataKey::CooldownPeriod)
             .unwrap_or(0);
-        if cooldown > 0 {
+        // A rage-quit window waives the cooldown so users can exit in one step.
+        if cooldown > 0 && !crate::rage_quit::is_active(env) {
             return Err(VaultError::UseCooldownFlow);
         }
 
@@ -5736,17 +6734,23 @@ impl VaultContract {
             }
         }
 
+        // Opt-in auto-claim: pay pending rewards with the withdrawal, subject
+        // to the normal claim cooldown, minimum and vesting rules.
+        auto_claim_on_withdraw::maybe_claim_on_withdraw(env, staker)?;
+
         let total_shares = balance::get_total_shares(env);
         let total_deposited = balance::get_total_deposited(env);
 
-        let amount = balance::shares_to_amount(total_shares, total_deposited, shares)
+        // Issue #833: insolvency mode prices exits pro-rata (assets /
+        // total_shares); otherwise the principal-backed conversion applies.
+        let amount = crate::insolvency_mode::redemption_amount(env, shares)
             .ok_or(VaultError::ArithmeticError)?;
 
         // Referral tracking: decrease referrer's total_referred_stake by the
         // gross unstaked amount so the leaderboard stays accurate.
         if let Some(referrer) = balance::get_referrer_of(env, staker) {
             let mut stats = balance::get_referral_stats(env, &referrer);
-            stats.total_referred_stake = stats.total_referred_stake.saturating_sub(amount);
+            stats.total_referred_deposits = stats.total_referred_deposits.saturating_sub(amount);
             balance::set_referral_stats(env, &referrer, &stats);
         }
 
@@ -5765,17 +6769,23 @@ impl VaultContract {
             .instance()
             .get(&DataKey::EarlyExitPenaltyBps)
             .unwrap_or(0);
+        // Issue #827: early unlock penalty (declining penalty for exiting before lock expires)
+        let early_unlock_penalty_bps: u32 = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("early_ublk"))
+            .unwrap_or(0);
 
         let current_ledger = env.ledger().sequence();
+        let staked_at = env
+            .storage()
+            .persistent()
+            .get::<_, u32>(&DataKey::StakedAtLedger(staker.clone()));
         let is_locked = if lock_period == 0 {
             false
         } else {
-            match env
-                .storage()
-                .persistent()
-                .get::<_, u32>(&DataKey::StakedAtLedger(staker.clone()))
-            {
-                Some(staked_at) => current_ledger < staked_at.saturating_add(lock_period),
+            match staked_at {
+                Some(staked_at_ledger) => current_ledger < staked_at_ledger.saturating_add(lock_period),
                 None => false,
             }
         };
@@ -5783,21 +6793,61 @@ impl VaultContract {
         // Issue #41: restaked positions are exempt from early-exit penalty for one unstake cycle
         // Issue #41: restaked positions are exempt from early-exit penalty for one unstake cycle
         let is_restaked = balance::is_restaked(env, staker);
-        // Issue #240: a triggered oracle price condition waives the penalty too.
-        let is_lockup_waived = balance::is_lockup_waived(env, staker);
-        // Issue #243: a purchased insurance policy waives it outright.
-        let is_insured = balance::is_position_insured(env, staker);
-        let amount_after_penalty =
-            if is_restaked || is_lockup_waived || is_insured || !is_locked || penalty_bps == 0 {
-                amount
+
+        // Issue #827: compute post-penalty amount considering both lock penalty and early unlock penalty
+        // Lock penalty (EarlyExitPenaltyBps) applies if still locked
+        // Early unlock penalty (early_ublk) applies if before lock expires
+        let is_still_locked = lock_period > 0 && is_locked;
+        let is_early_unlock = lock_period > 0 && current_ledger < staked_at.saturating_add(lock_period);
+
+        let amount_after_penalty = if is_restaked || !is_still_locked && !is_early_unlock {
+            // No penalty applies
+            amount
+        } else {
+            // Apply the applicable penalty
+            let (penalty_bps_to_use, early_ublk_bps_to_use) = if is_early_unlock && is_still_locked {
+                // Both penalties could apply; combine them proportionally
+                // For simplicity: early unlock takes precedence if before lock expiry
+                (0, early_unlock_penalty_bps)
+            } else if is_early_unlock {
+                (0, early_unlock_penalty_bps)
+            } else if is_still_locked {
+                (penalty_bps, 0)
             } else {
+                (0, 0)
+            };
+
+            let mut post_penalty = amount;
+            if penalty_bps_to_use > 0 {
                 let penalty = amount
-                    .checked_mul(penalty_bps as i128)
+                    .checked_mul(penalty_bps_to_use as i128)
                     .ok_or(VaultError::ArithmeticError)?
                     .checked_div(BOOST_BPS_BASE as i128)
                     .ok_or(VaultError::ArithmeticError)?;
-                amount - penalty
-            };
+                post_penalty = amount - penalty;
+            }
+            if early_ublk_bps_to_use > 0 {
+                let early_penalty = post_penalty
+                    .checked_mul(early_ublk_bps_to_use as i128)
+                    .ok_or(VaultError::ArithmeticError)?
+                    .checked_div(BOOST_BPS_BASE as i128)
+                    .ok_or(VaultError::ArithmeticError)?;
+                post_penalty = post_penalty - early_penalty;
+            }
+            // Distribute the forfeited amount to the reward pool (Issue #826)
+            if early_ublk_bps_to_use > 0 || penalty_bps_to_use > 0 {
+                // Calculate forfeited amount: the total penalty collected
+                let forfeited = amount
+                    .checked_sub(post_penalty)
+                    .ok_or(VaultError::ArithmeticError)?;
+                if forfeited > 0 {
+                    balance::distribute_forfeit(env, forfeited);
+                }
+            }
+            post_penalty
+        };
+
+        // ... rest of the function continues
 
         // Unstake fee: charged on the post-penalty amount returned to the user
         // and routed to the reward pool treasury (not burned). Applied after the
@@ -5805,17 +6855,26 @@ impl VaultContract {
         //
         // Issue #213: when a dynamic fee config is set, it replaces the static
         // fee from `set_unstake_fee_bps` entirely.
-        let unstake_fee_bps = if balance::get_dynamic_fee_config(env).is_some() {
+        let unstake_fee_bps = if withdraw_only_mode::is_active(env) {
+            // Issue #705: exits are fee-free while the pool is withdraw-only.
+            0
+        } else if crate::rage_quit::is_active(env) {
+            // A rage-quit window is open: exits are fee-free (locks still apply).
+            0
+        } else if balance::get_dynamic_fee_config(env).is_some() {
             Self::compute_dynamic_fee_bps(env)
         } else {
             balance::get_unstake_fee_bps(env)
         };
         let unstake_fee = if unstake_fee_bps > 0 {
-            amount_after_penalty
-                .checked_mul(unstake_fee_bps as i128)
-                .ok_or(VaultError::ArithmeticError)?
-                .checked_div(BOOST_BPS_BASE as i128)
-                .ok_or(VaultError::ArithmeticError)?
+            // Issue #784: overflow-safe mul-then-div — see `src/math.rs`.
+            // Same floor rounding as the previous checked_mul/checked_div.
+            crate::math::mul_div_floor(
+                amount_after_penalty,
+                unstake_fee_bps as i128,
+                BOOST_BPS_BASE as i128,
+            )
+            .map_err(|_| VaultError::ArithmeticError)?
         } else {
             0
         };
@@ -5830,9 +6889,18 @@ impl VaultContract {
         Self::check_activation(env);
 
         if unstake_fee > 0 {
+            // Issue #704: the insurance share comes off the top, before the
+            // revenue-share and treasury routing of the remainder.
+            let insurance_share =
+                crate::vault_extensions_701_704::take_insurance_share(env, unstake_fee)?;
+            // Issue #754: recycle a configured share of the post-insurance fee
+            // into the reward pool before revenue-share/treasury routing.
+            let recyclable_fee = unstake_fee - insurance_share;
+            let recycled_fee = crate::vault::fee_recycle::recycle_fee(env, recyclable_fee)?;
+            let distributable_fee = recyclable_fee - recycled_fee;
             let rev_share_portion = if let Some(rev_cfg) = balance::get_revenue_sharing_config(env) {
                 if rev_cfg.share_bps > 0 {
-                    (unstake_fee * rev_cfg.share_bps as i128) / BOOST_BPS_BASE as i128
+                    (distributable_fee * rev_cfg.share_bps as i128) / BOOST_BPS_BASE as i128
                 } else {
                     0
                 }
@@ -5840,7 +6908,7 @@ impl VaultContract {
                 0
             };
 
-            let treasury_fee = unstake_fee - rev_share_portion;
+            let treasury_fee = distributable_fee - rev_share_portion;
             if rev_share_portion > 0 {
                 let rev_pool = balance::get_revenue_share_pool(env);
                 balance::set_revenue_share_pool(env, rev_pool + rev_share_portion);
@@ -5851,6 +6919,7 @@ impl VaultContract {
                 if recipients.is_empty() {
                     let reward_pool = balance::get_reward_pool_balance(env);
                     balance::set_reward_pool_balance(env, reward_pool + treasury_fee);
+                    balance::add_treasury_balance(env, &token_addr, treasury_fee);
                 } else {
                     Self::distribute_fee(env, &token_addr, treasury_fee, &recipients);
                 }
@@ -5887,7 +6956,15 @@ impl VaultContract {
         Self::append_stake_history(env, staker, StakeAction::Unstake, amount_returned);
 
         let token_client = token::Client::new(env, &token_addr);
-        token_client.transfer(&env.current_contract_address(), staker, &amount_returned);
+        #[cfg(feature = "strategies")]
+        {
+            let current_idle = token_client.balance(&env.current_contract_address());
+            if current_idle < amount_returned {
+                let needed = amount_returned - current_idle;
+                let _ = crate::vault_extensions_765_768::pull_from_strategies(env, needed);
+            }
+        }
+        token_client.transfer(&env.current_contract_address(), recipient, &amount_returned);
 
         events::withdraw(
             env,
@@ -5914,6 +6991,11 @@ impl VaultContract {
         let penalty_paid = amount - amount_after_penalty;
         let rewards_claimed = balance::get_accrued_reward(env, staker);
         Self::mint_withdrawal_receipt(env, staker, amount_returned, rewards_claimed, penalty_paid);
+
+        // Issue #711: notify registered hooks once the unstake is finalized.
+        crate::stake_hooks::notify(env, staker, symbol_short!("unstake"), amount_returned);
+        crate::ttl_management::bump(env);
+        crate::user_ttl::bump_entries(env, staker);
 
         Ok(amount_returned)
     }
@@ -6020,6 +7102,11 @@ impl VaultContract {
     }
 
     fn accrue_rewards(env: &Env, user: &Address, current_shares: i128) -> Result<(), VaultError> {
+        // Issue #829: reward-excluded addresses do not accrue rewards
+        if balance::get_reward_excluded(env, user) {
+            balance::set_reward_checkpoint_ledger(env, user, env.ledger().sequence());
+            return Ok(());
+        }
         let current_ledger = env.ledger().sequence();
         let is_epoch_mode = env
             .storage()
@@ -6031,14 +7118,21 @@ impl VaultContract {
             return Ok(());
         }
         let checkpoint = balance::get_reward_checkpoint_ledger(env, user).unwrap_or(current_ledger);
+        // Issue #830: when reward accrual is paused, only accrue up to the
+        // pause start, and on resume do not retroactively fill the paused
+        // window. Outside a pause this is exactly `[checkpoint, current)`.
+        let (window_start, window_end) =
+            crate::rewards_pause::accrual_bounds(env, checkpoint, current_ledger);
         let additional_reward = Self::reward_between_ledgers(
             env,
             user,
             current_shares,
-            checkpoint,
-            current_ledger,
+            window_start,
+            window_end,
             true,
         )?;
+        // Issue #700: clamp to the current epoch's remaining emission budget.
+        let additional_reward = crate::vault::reward_epochs::apply_budget(env, additional_reward);
 
         if additional_reward > 0 {
             let accrued = balance::get_accrued_reward(env, user);
@@ -6048,7 +7142,15 @@ impl VaultContract {
             balance::set_accrued_reward(env, user, updated_accrued);
         }
 
-        balance::set_reward_checkpoint_ledger(env, user, current_ledger);
+        balance::set_reward_checkpoint_ledger(
+            env,
+            user,
+            crate::rewards_pause::checkpoint_after_accrual(env, checkpoint, current_ledger),
+        );
+
+        // Issue #650: Update global reward accumulator and user checkpoint
+        let _ = crate::reward_accumulator::update_global_accumulator(env);
+        crate::reward_accumulator::checkpoint_user(env, user);
 
         // Issue #202: settle bootstrap -> base_rate *after* this call's own
         // reward math ran, so a claim/stake that crosses the bootstrap
@@ -6069,7 +7171,9 @@ impl VaultContract {
     /// Otherwise, do nothing. This should be called after accrue_rewards in
     /// stake and unstake flows.
     fn maybe_restake_rewards(env: &Env, user: &Address) -> Result<(), VaultError> {
-        if !balance::get_auto_restake(env, user) {
+        // Issue #705: restaking is an inflow; rewards stay accrued and
+        // claimable while the pool is withdraw-only.
+        if !balance::get_auto_restake(env, user) || withdraw_only_mode::is_active(env) {
             return Ok(());
         }
 
@@ -6117,6 +7221,30 @@ impl VaultContract {
         end_ledger: u32,
         persist: bool,
     ) -> Result<i128, VaultError> {
+        Self::reward_between_ledgers_at_rate(
+            env,
+            user,
+            current_shares,
+            start_ledger,
+            end_ledger,
+            persist,
+            None,
+        )
+    }
+
+    /// Same as `reward_between_ledgers`, but a `Some(rate_bps)` override
+    /// replaces the window's base rate (the bootstrap-weighted stored rate).
+    /// Halving, boost tiers, campaigns and seasons still apply on top. Used by
+    /// `project_reward` to feed in a ramp-averaged rate.
+    fn reward_between_ledgers_at_rate(
+        env: &Env,
+        user: &Address,
+        current_shares: i128,
+        start_ledger: u32,
+        end_ledger: u32,
+        persist: bool,
+        rate_override: Option<u32>,
+    ) -> Result<i128, VaultError> {
         if current_shares == 0 || end_ledger <= start_ledger {
             return Ok(0);
         }
@@ -6133,11 +7261,65 @@ impl VaultContract {
             return Ok(0);
         }
 
+        // Reward window: only the part of the range inside the configured
+        // campaign window accrues (nothing, if there is no overlap). With no
+        // window configured the range is left unchanged.
+        let (start_ledger, end_ledger) =
+            match crate::vault::reward_window::overlap(env, start_ledger, end_ledger) {
+                Some(range) => range,
+                None => return Ok(0),
+            };
+
+        // Issue #929: when no rate_override is supplied and no bootstrap
+        // window is active, split [start_ledger, end_ledger) across any
+        // mid-period rate changes recorded in rate_history so each sub-window
+        // settles at the rate that was actually active during those ledgers.
+        if rate_override.is_none() && balance::get_bootstrap_config(env).is_none() {
+            let history = balance::get_rate_history(env);
+            if !history.is_empty() {
+                let mut total_reward: i128 = 0;
+                let mut cursor = start_ledger;
+                while cursor < end_ledger {
+                    let mut active_rate: Option<u32> = None;
+                    let mut next_boundary = end_ledger;
+                    for i in 0..history.len() {
+                        let rc = history.get(i).unwrap();
+                        if rc.changed_at <= cursor {
+                            active_rate = Some(rc.new_rate_bps);
+                        } else {
+                            if active_rate.is_none() {
+                                active_rate = Some(rc.old_rate_bps);
+                            }
+                            if rc.changed_at < next_boundary {
+                                next_boundary = rc.changed_at;
+                            }
+                            break;
+                        }
+                    }
+                    let seg_rate = active_rate.unwrap_or_else(|| balance::get_reward_rate_bps(env));
+                    let seg_reward = Self::reward_between_ledgers_at_rate(
+                        env,
+                        user,
+                        current_shares,
+                        cursor,
+                        next_boundary,
+                        persist,
+                        Some(seg_rate),
+                    )?;
+                    total_reward = total_reward
+                        .checked_add(seg_reward)
+                        .ok_or(VaultError::ArithmeticError)?;
+                    cursor = next_boundary;
+                }
+                return Ok(total_reward);
+            }
+        }
+
         // Issue #202: time-weighted average rate across [start_ledger,
         // end_ledger), correctly handling a bootstrap window that only
         // partially overlaps this range (falls back to the plain
         // reward_rate_bps() when no bootstrap is configured).
-        let base_rate = Self::effective_rate_bps_for_window(env, start_ledger, end_ledger);
+        let base_rate = Self::effective_rate_bps_for_window(env, user, start_ledger, end_ledger);
         if base_rate == 0 {
             return Ok(0);
         }
@@ -6355,40 +7537,16 @@ impl VaultContract {
         season_multiplier_bps: u32,
         elapsed_ledgers: u32,
     ) -> Result<i128, VaultError> {
-        if elapsed_ledgers == 0 || amount == 0 {
-            return Ok(0);
-        }
-
-        // Apply tier multiplier: effective_rate = rate_bps * tier_mult / 10000
-        let effective_rate_bps = (rate_bps as i128)
-            .checked_mul(multiplier_bps as i128)
-            .ok_or(VaultError::ArithmeticError)?
-            .checked_div(BOOST_BPS_BASE as i128)
-            .ok_or(VaultError::ArithmeticError)?;
-
-        // Stack campaign multiplier: boosted_rate = effective_rate * campaign_mult / 10000
-        let boosted_rate_bps = effective_rate_bps
-            .checked_mul(campaign_multiplier_bps as i128)
-            .ok_or(VaultError::ArithmeticError)?
-            .checked_div(BOOST_BPS_BASE as i128)
-            .ok_or(VaultError::ArithmeticError)?;
-
-        // Issue #276: stack season multiplier on top of tier + campaign.
-        let seasoned_rate_bps = boosted_rate_bps
-            .checked_mul(season_multiplier_bps as i128)
-            .ok_or(VaultError::ArithmeticError)?
-            .checked_div(BOOST_BPS_BASE as i128)
-            .ok_or(VaultError::ArithmeticError)?;
-
-        amount
-            .checked_mul(seasoned_rate_bps)
-            .ok_or(VaultError::ArithmeticError)?
-            .checked_mul(elapsed_ledgers as i128)
-            .ok_or(VaultError::ArithmeticError)?
-            .checked_div(BOOST_BPS_BASE as i128)
-            .ok_or(VaultError::ArithmeticError)?
-            .checked_div(STELLAR_LEDGERS_PER_YEAR as i128)
-            .ok_or(VaultError::ArithmeticError)
+        // Issue #661: the formula lives in `reward_math` so unit tests,
+        // proptest and the cargo-fuzz targets all exercise one implementation.
+        crate::reward_math::reward_for_ledgers(
+            amount,
+            rate_bps,
+            multiplier_bps,
+            campaign_multiplier_bps,
+            season_multiplier_bps,
+            elapsed_ledgers,
+        )
     }
 
     fn boost_multiplier_for_ledger(env: &Env, user: &Address, ledger: u32) -> u32 {
@@ -6627,13 +7785,6 @@ impl VaultContract {
         env.storage().instance().set(&DataKey::Leaderboard, &board);
     }
 
-    fn require_not_paused(env: &Env) -> Result<(), VaultError> {
-        if Self::paused(env) {
-            Err(VaultError::VaultPaused)
-        } else {
-            Ok(())
-        }
-    }
 
     /// Issue #201. Uses `panic_with_error!` rather than returning a `Result`
     /// error: `do_stake`'s signature is `Result<i128, VaultError>`, and
@@ -6708,12 +7859,22 @@ impl VaultContract {
     /// comment on `VaultFeatureError`), and "pool winding down, no new
     /// stakes" is exactly what this condition also means.
     fn require_not_sunsetting(env: &Env) -> Result<(), VaultError> {
+        // Issue #833: insolvency mode blocks new stakes through this gate too.
+        if crate::insolvency_mode::is_active(env) {
+            return Err(VaultError::PoolShuttingDown);
+        }
         match balance::get_sunset_state(env) {
             SunsetState::GracePeriodActive
             | SunsetState::ForceResolutionActive
-            | SunsetState::Closed => Err(VaultError::PoolShuttingDown),
-            SunsetState::Active | SunsetState::SunsetAnnounced => Ok(()),
+            | SunsetState::Closed => return Err(VaultError::PoolShuttingDown),
+            SunsetState::Active | SunsetState::SunsetAnnounced => {}
         }
+        // Issue #868/#869/#870: the same inflow gates `require_no_sunset`
+        // applies, so this parallel deposit path can't slip past them.
+        crate::management_fee::accrue_and_mint(env);
+        crate::vault_series::require_deposit_allowed(env);
+        crate::deposit_windows::require_open(env);
+        Ok(())
     }
 
     /// Issue #129: check if reward balance dropped below threshold and auto-pause if needed.
@@ -6849,6 +8010,21 @@ impl VaultContract {
     /// emits the `claimed` event. Does NOT call `require_auth` — callers are
     /// responsible for gating access.
     fn do_claim(env: &Env, staker: &Address) -> Result<i128, VaultError> {
+        Self::do_claim_to(env, staker, staker)
+    }
+
+    /// Core claim logic that routes a payout to `destination`.
+    ///
+    /// Native Soroban argument auth is used by `claim_with_signature`; no
+    /// custom ed25519 signature bytes or registered ed25519-key verification
+    /// are needed because Soroban binds this invocation's typed arguments to
+    /// the user's account authorization entry.
+    fn do_claim_to(
+        env: &Env,
+        staker: &Address,
+        destination: &Address,
+    ) -> Result<i128, VaultError> {
+        Self::require_not_paused(env, crate::pause_mask::PAUSE_CLAIM)?;
         Self::maybe_emit_position_expired(env, staker);
         let is_epoch_mode = env
             .storage()
@@ -6884,16 +8060,23 @@ impl VaultContract {
             return Ok(0);
         }
 
+        // A sub-minimum claim is only allowed when it empties the pending reward.
+        crate::min_claim_amount::enforce_min_claim(env, reward, accrued)?;
+
         let reward_pool = balance::get_reward_pool_balance(env);
         if reward_pool < reward {
             return Err(VaultError::InsufficientRewardPool);
         }
 
+        let token_addr = Self::token_address(env)?;
+        let (reward_after_fee, reward_fee_amount) =
+            crate::reward_fee::apply_reward_fee(env, staker, &token_addr, reward)?;
+
         // Issue #199: retain an insurance-fund cut of the reward before
         // paying the user. Internal accounting only — the insurance portion
         // never leaves the contract's own token balance, it's just
         // reclassified from reward_pool_balance to the insurance fund.
-        let (user_reward, insurance_portion) = Self::split_insurance_portion(env, reward);
+        let (user_reward, insurance_portion) = Self::split_insurance_portion(env, reward_after_fee);
         // Issue #259: an active principal-protection policy charges its
         // premium on every claim, into that same insurance fund.
         let (user_reward, policy_premium) = Self::deduct_insurance_premium(env, staker, user_reward);
@@ -6950,6 +8133,16 @@ impl VaultContract {
             balance::set_claim_history(env, staker, &claim_history);
 
             events::claimed(env, staker, reward, current_ledger);
+            crate::claim_receipts::record_receipt(
+                env,
+                staker,
+                reward,
+                &token_addr,
+                staker,
+                reward_fee_amount,
+            );
+            crate::ttl_management::bump(env);
+            crate::user_ttl::bump_entries(env, staker);
             return Ok(0);
         }
 
@@ -6962,8 +8155,6 @@ impl VaultContract {
         if balance::get_escrow_release_ledger(env, staker).is_some() {
             balance::remove_escrow_release_ledger(env, staker);
         }
-
-        let token_addr = Self::token_address(env)?;
 
         let vesting_period: u32 = env
             .storage()
@@ -6991,8 +8182,9 @@ impl VaultContract {
         } else if !Self::try_reinvest_reward(env, staker, &token_addr, payout)?
             && !Self::try_auto_convert_reward(env, staker, &token_addr, payout)?
         {
-            let token_client = token::Client::new(env, &token_addr);
-            token_client.transfer(&env.current_contract_address(), staker, &payout);
+            // Issue #831: a configured claim split (or the user's default claim
+            // destination) decides where the payout lands.
+            crate::claim_split::pay_reward(env, staker, destination, payout, &token_addr);
         }
 
         balance::set_reward_pool_balance(env, reward_pool - reward + loan_repayment);
@@ -7028,6 +8220,14 @@ impl VaultContract {
         balance::set_claim_history(env, staker, &claim_history);
 
         events::claimed(env, staker, reward, env.ledger().sequence());
+        crate::claim_receipts::record_receipt(
+            env,
+            staker,
+            reward,
+            &token_addr,
+            staker,
+            reward_fee_amount,
+        );
         balance::set_last_updated_ledger(env, env.ledger().sequence()); // Issue #69
 
         // Issue #129: auto-pause if reward balance drops below threshold
@@ -7044,6 +8244,9 @@ impl VaultContract {
         // Issue #245: cohort bookkeeping.
         Self::cohort_record_claim(env, staker, reward);
 
+        crate::ttl_management::bump(env);
+        crate::user_ttl::bump_entries(env, staker);
+
         Ok(reward)
     }
 
@@ -7055,10 +8258,11 @@ impl VaultContract {
     /// minting, event emission) without calling `require_auth`. Callers must
     /// have already authenticated the staker.
     fn do_stake_inner(env: &Env, staker: &Address, amount: i128) -> Result<i128, VaultError> {
+        crate::address_blocklist::require_not_blocked(env, staker)?;
         Self::require_not_stopped(env)?;
         Self::require_not_shutting_down(env)?;
         Self::require_not_sunsetting(env)?;
-        Self::require_not_paused(env)?;
+        Self::require_not_paused(env, crate::pause_mask::PAUSE_DEPOSIT)?;
         // Issue #237: while auction mode is on, only auction winners may stake.
         Self::require_pool_spot(env, staker)?;
         // Issue #235: see the matching call in `do_stake`.
@@ -7116,6 +8320,9 @@ impl VaultContract {
 
         let shares = balance::amount_to_shares(total_shares, total_deposited, amount)
             .ok_or(VaultError::ArithmeticError)?;
+
+        // Issue #871: the launch bonus is minted on top of the base shares.
+        let shares = crate::early_bird::record_and_bonus(env, staker, shares);
 
         let token_client = token::Client::new(env, &token_addr);
         token_client.transfer(staker, &env.current_contract_address(), &amount);
@@ -7726,11 +8933,14 @@ impl VaultContract {
             ))
             .unwrap_or(0);
 
-        user_staked
+        let reward = user_staked
             .checked_mul(reward_factor)
             .unwrap_or(0)
             .checked_div(1_000_000_000_000i128)
-            .unwrap_or(0)
+            .unwrap_or(0);
+        // Issue #702: per-address cap on a single epoch's reward. The excess is
+        // never debited from the reward pool, so it stays in the pool.
+        crate::vault_extensions_701_704::apply_user_epoch_cap(&env, reward)
     }
 
     pub fn claim_epoch_rewards(env: Env, user: Address) -> Result<i128, VaultError> {
@@ -7977,6 +9187,23 @@ impl VaultContract {
             .get(&DataKey::FirstStakedAt(user))
     }
 
+    /// Age of the user's current staking position in ledgers.
+    ///
+    /// Returns `0` before a position has opened or after it has fully exited.
+    /// Partial withdrawals do not reset the age. A redeposit after a full exit
+    /// starts a new current-position age, while `staker_joined_at` remains the
+    /// write-once lifetime first-deposit ledger.
+    pub fn get_position_age(env: Env, user: Address) -> u32 {
+        let first_deposit_ledger: Option<u32> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::StakedAtLedger(user));
+        match first_deposit_ledger {
+            Some(ledger) => env.ledger().sequence().saturating_sub(ledger),
+            None => 0,
+        }
+    }
+
     // ── Issue #98: can_unstake pre-flight check ────────────────────────────────
 
     /// Read-only pre-flight check that simulates whether an unstake of the given
@@ -8031,7 +9258,8 @@ impl VaultContract {
 
     // ── Issue #97: pool description ────────────────────────────────────────────
 
-    /// Admin: set or update the on-chain pool description.
+    /// Admin: set or update the on-chain pool description (maximum
+    /// `MAX_POOL_DESCRIPTION_LEN` bytes).
     ///
     /// The description is stored as a `soroban_sdk::String` in instance storage
     /// and can be queried via `get_pool_description`. Maximum length is 200
@@ -8045,7 +9273,7 @@ impl VaultContract {
     ) -> Result<(), VaultError> {
         admin::require_admin_as(&env, &admin)?;
 
-        if description.len() > 200 {
+        if description.len() > MAX_POOL_DESCRIPTION_LEN {
             return Err(VaultError::DescriptionTooLong);
         }
 
@@ -8151,9 +9379,11 @@ impl VaultContract {
     ) -> Result<(), VaultError> {
         admin::require_admin_as(&env, &admin)?;
 
-        if active_users.len() > 50 {
+        if active_users.len() > MAX_WAVE_USERS {
             return Err(VaultError::TooManyActiveUsers);
         }
+        crate::vec_unique::ensure_unique_addresses(&active_users)
+            .map_err(crate::vec_unique::into_vault_error)?;
 
         let last_wave = balance::get_last_recorded_wave(&env).unwrap_or(0);
         if wave_id <= last_wave {
@@ -8290,6 +9520,7 @@ impl VaultContract {
     /// ignored and the original referrer receives the credit). Self-referral is
     /// rejected with `InvalidAddress`. Behaves identically to `stake` in every
     /// other respect.
+    #[cfg(feature = "referrals")]
     pub fn stake_with_referral(
         env: Env,
         staker: Address,
@@ -8298,6 +9529,9 @@ impl VaultContract {
     ) -> Result<i128, VaultError> {
         if staker == referrer {
             return Err(VaultError::InvalidAddress);
+        }
+        if !crate::feature_flags::is_enabled(&env, crate::feature_flags::Feature::Referrals) {
+            return Err(VaultError::FeatureDisabled);
         }
 
         let shares = Self::do_stake(&env, &staker, amount)?;
@@ -8331,9 +9565,9 @@ impl VaultContract {
 
         let mut stats = balance::get_referral_stats(&env, &effective_referrer);
         if is_new_referral {
-            stats.referral_count += 1;
+            stats.referee_count += 1;
         }
-        stats.total_referred_stake = stats.total_referred_stake.saturating_add(amount);
+        stats.total_referred_deposits = stats.total_referred_deposits.saturating_add(amount);
         balance::set_referral_stats(&env, &effective_referrer, &stats);
 
         Ok(shares)
@@ -8345,6 +9579,7 @@ impl VaultContract {
     /// cached. `total_referred_stake` reflects the current live stake of all
     /// users the referrer brought in (decreasing as they unstake). No auth
     /// required.
+    #[cfg(feature = "referrals")]
     pub fn referral_leaderboard(env: Env) -> Vec<ReferralLeaderboardEntry> {
         const CAP: u32 = 10;
         let registry = balance::get_referral_registry(&env);
@@ -8354,7 +9589,7 @@ impl VaultContract {
         while i < registry.len() {
             let referrer = registry.get(i).unwrap();
             let stats = balance::get_referral_stats(&env, &referrer);
-            let stake = stats.total_referred_stake;
+            let stake = stats.total_referred_deposits;
 
             // Find insertion index in the descending-sorted top list.
             let mut ins = top.len(); // default: append at end
@@ -8372,7 +9607,7 @@ impl VaultContract {
                 let entry = ReferralLeaderboardEntry {
                     referrer,
                     total_referred_stake: stake,
-                    referral_count: stats.referral_count,
+                    referral_count: stats.referee_count,
                 };
                 // Rebuild the sorted vec with the new entry at `ins`.
                 let mut new_top: Vec<ReferralLeaderboardEntry> = Vec::new(&env);
@@ -8444,40 +9679,6 @@ impl VaultContract {
         }
     }
 
-    /// Consolidate multiple staking positions into a single position.
-    ///
-    /// For the current scalar share balance layout, this performs a reward accrual step
-    /// and resets the staking timestamp, serving as a forward-compatible graceful no-op.
-    pub fn merge_positions(env: Env, user: Address) -> Result<(), VaultError> {
-        user.require_auth();
-
-        let shares = balance::get_shares(&env, &user);
-        if shares == 0 {
-            return Err(VaultError::PositionNotFound);
-        }
-
-        // Accrue any pending rewards first
-        Self::accrue_rewards(&env, &user, shares)?;
-
-        // In a multi-position model, we would aggregate the amounts and combine lockups.
-        // In the current scalar model, we consolidate the single position.
-        let total_shares = balance::get_total_shares(&env);
-        let total_deposited = balance::get_total_deposited(&env);
-        let total_amount =
-            balance::shares_to_amount(total_shares, total_deposited, shares).unwrap_or(0);
-
-        // Reset locking period by updating the staked_at sequence to current ledger sequence
-        let current_ledger = env.ledger().sequence();
-        env.storage()
-            .persistent()
-            .set(&DataKey::StakedAtLedger(user.clone()), &current_ledger);
-
-        // Emit positions_merged event (user, count_merged, total_amount)
-        events::positions_merged(&env, &user, 1, total_amount);
-
-        Ok(())
-    }
-
     // ── Issue #118: relayer approval ─────────────────────────────────────────────
 
     pub fn approve_relayer(env: Env, user: Address, relayer: Address) {
@@ -8512,6 +9713,62 @@ impl VaultContract {
         }
 
         let reward = Self::do_claim(&env, &user)?;
+        events::claimed_on_behalf(&env, &relayer, &user, reward);
+        Ok(reward)
+    }
+
+    /// Submit a user's signed claim intent as a relayed transaction.
+    ///
+    /// The authorization is native Soroban auth-entry authorization, not a
+    /// custom ed25519 signature. The typed argument vector is:
+    /// `(contract, user, destination, max_amount, nonce, deadline)`.
+    pub fn claim_with_signature(
+        env: Env,
+        relayer: Address,
+        user: Address,
+        destination: Address,
+        max_amount: i128,
+        nonce: u64,
+        deadline: u32,
+    ) -> Result<i128, VaultError> {
+        relayer.require_auth();
+
+        if deadline < env.ledger().sequence() {
+            return Err(VaultError::ClaimDeadlineExpired);
+        }
+        if max_amount <= 0 {
+            return Err(VaultError::ZeroAmount);
+        }
+
+        let nonce_key = (symbol_short!("cl_nonce"), user.clone());
+        let expected_nonce: u64 = env
+            .storage()
+            .persistent()
+            .get(&nonce_key)
+            .unwrap_or(0);
+        if nonce != expected_nonce {
+            return Err(VaultError::NonceMismatch);
+        }
+
+        crate::withdrawal_allowlist::require_destination_allowed(&env, &user, &destination)?;
+
+        let mut args: Vec<Val> = Vec::new(&env);
+        args.push_back(env.current_contract_address().into_val(&env));
+        args.push_back(user.into_val(&env));
+        args.push_back(destination.into_val(&env));
+        args.push_back(max_amount.into_val(&env));
+        args.push_back(nonce.into_val(&env));
+        args.push_back(deadline.into_val(&env));
+        user.require_auth_for_args(&args);
+
+        let reward = Self::do_claim_to(&env, &user, &destination)?;
+        if reward > max_amount {
+            return Err(VaultError::ClaimAmountExceeded);
+        }
+
+        env.storage()
+            .persistent()
+            .set(&nonce_key, &(nonce.checked_add(1).ok_or(VaultError::ArithmeticError)?));
         events::claimed_on_behalf(&env, &relayer, &user, reward);
         Ok(reward)
     }
@@ -8683,53 +9940,35 @@ impl VaultContract {
         duration_ledgers: u32,
     ) -> Result<u32, VaultError> {
         user.require_auth();
-        if balance::get_shares(&env, &user) == 0 {
+        let proposer_shares = balance::get_shares(&env, &user);
+        if proposer_shares == 0 {
             return Err(VaultError::PositionNotFound);
         }
-        if balance::get_open_proposal_count(&env) >= MAX_OPEN_PROPOSALS {
+        // Minimum-stake gate (distinct from `balance::get_min_stake`, which
+        // floors a *deposit*): a proposer must hold at least
+        // `proposal_requirements::min_stake_amount()` of staked token value
+        // to deter spam proposals from near-empty positions.
+        let min_stake = proposal_requirements::min_stake_amount(&env);
+        if min_stake > 0 {
+            let total_shares = balance::get_total_shares(&env);
+            let total_deposited = balance::get_total_deposited(&env);
+            let staked_amount =
+                balance::shares_to_amount(total_shares, total_deposited, proposer_shares)
+                    .ok_or(VaultError::ArithmeticError)?;
+            if staked_amount < min_stake {
+                return Err(VaultError::PositionNotFound);
+            }
+        }
+        crate::proposal_limits::check_proposal_limits(&env, &user);
+        if crate::proposal_limits::max_active_limit(&env) == 0
+            && balance::get_open_proposal_count(&env) >= MAX_OPEN_PROPOSALS
+        {
             return Err(VaultError::MaxPositionsReached);
         }
 
         let id = balance::get_next_proposal_id(&env);
-        let ends_at = env.ledger().sequence().saturating_add(duration_ledgers);
-        let total_weight = balance::get_total_shares(&env);
-        let cap_bps = balance::get_max_vote_weight_bps(&env);
-        balance::set_proposal_vote_snapshot(&env, id, total_weight, cap_bps);
-
-        let stakers = balance::get_all_stakers(&env);
-        let mut index = 0;
-        while index < stakers.len() {
-            let staker = stakers.get(index).unwrap();
-            balance::set_proposal_voter_weight(
-                &env,
-                id,
-                &staker,
-                balance::get_shares(&env, &staker),
-                balance::get_vote_delegate(&env, &staker).is_none(),
-            );
-            index += 1;
-        }
-
-        index = 0;
-        while index < stakers.len() {
-            let staker = stakers.get(index).unwrap();
-            if let Some(delegate) = balance::get_vote_delegate(&env, &staker) {
-                let (delegate_weight, _) =
-                    balance::get_proposal_voter_weight(&env, id, &delegate);
-                let delegated_weight = delegate_weight
-                    .checked_add(balance::get_shares(&env, &staker))
-                    .ok_or(VaultError::ArithmeticError)?;
-                balance::set_proposal_voter_weight(
-                    &env,
-                    id,
-                    &delegate,
-                    delegated_weight,
-                    balance::get_vote_delegate(&env, &delegate).is_none(),
-                );
-            }
-            index += 1;
-        }
-
+        let created_at = env.ledger().sequence();
+        let ends_at = created_at.saturating_add(duration_ledgers);
         let proposal = GovernanceProposal {
             id,
             parameter,
@@ -8738,22 +9977,47 @@ impl VaultContract {
             votes_against: 0,
             ends_at,
             enacted: false,
+            weight_mode: balance::get_vote_weight_mode(&env),
         };
+
+        // Pairs with `cancel_proposal` (`proposal_cancel.rs`): pull the
+        // admin-configured bond, if any, and record who proposed this and
+        // when, so only this proposer can cancel it within the allowed
+        // window and get the bond back.
+        let bond_due = proposal_cancel::bond_amount(&env);
+        let bond_paid = if bond_due > 0 {
+            let token_addr = Self::token_address(&env)?;
+            crate::transfer_safety::pull_tokens(&env, &token_addr, &user, bond_due)?
+        } else {
+            0
+        };
+        proposal_cancel::record_proposal_created(&env, id, &user, created_at, bond_paid);
+
         balance::set_proposal(&env, id, &proposal);
+        crate::proposal_limits::record_proposal_active(&env, id, &user);
+        // Issue #712: freeze the quorum/threshold that apply to this proposal.
+        #[cfg(feature = "governance")]
+        crate::governance_params::snapshot(&env, id);
+        // Freeze the governance source (stake / token / both) for this proposal.
+        crate::governance_source::snapshot(&env, id);
         balance::set_next_proposal_id(&env, id + 1);
         balance::set_open_proposal_count(&env, balance::get_open_proposal_count(&env) + 1);
         events::proposal_created(&env, &user, id, ends_at);
         Ok(id)
     }
 
-    /// Vote on an open proposal using the caller's weight snapshot from
-    /// proposal creation, including one-hop delegated weight and the per-address cap.
+    /// Vote on an open proposal, weighted by the caller's staked token amount
+    /// at the time of the call, plus any weight delegated to the caller via
+    /// `delegate_vote_weight()` (issue #256). Voting power is not adjusted
+    /// retroactively if the caller stakes more (or less) after voting.
     ///
     /// Reverts with `PositionNotFound` if the proposal does not exist or the
-    /// caller has no snapshotted vote weight, `TooManyStakers` if the caller already
+    /// caller has no active position, `TooManyStakers` if the caller already
     /// voted on this proposal, `BatchKycTooLarge` if voting has ended or the
-    /// proposal was already enacted, or `Unauthorized` (reused — the caller's
-    /// proposal-snapshot weight was delegated to another address).
+    /// proposal was already enacted, or `Unauthorized` (reused — the caller
+    /// has routed their vote weight to a delegate via `delegate_vote_weight`
+    /// and so cannot also vote directly) if the caller currently has a
+    /// delegate set.
     pub fn vote(
         env: Env,
         user: Address,
@@ -8764,12 +10028,17 @@ impl VaultContract {
         let mut proposal =
             balance::get_proposal(&env, proposal_id).ok_or(VaultError::PositionNotFound)?;
 
-        let (raw_weight, can_vote) = balance::get_proposal_voter_weight(&env, proposal_id, &user);
-        if raw_weight == 0 {
-            return Err(VaultError::PositionNotFound);
-        }
-        if !can_vote {
+        if balance::get_vote_delegate(&env, &user).is_some() {
             return Err(VaultError::Unauthorized);
+        }
+
+        // Governance source snapshotted at proposal creation. Only `Stake`
+        // requires an active staking position; `Token` / `Both` voters are
+        // checked on their resulting weight below.
+        let gov_source = crate::governance_source::proposal_config(&env, proposal_id);
+        let shares = balance::get_shares(&env, &user);
+        if shares == 0 && gov_source.mode == crate::governance_source::GovernanceSource::Stake {
+            return Err(VaultError::PositionNotFound);
         }
         if balance::has_voted(&env, proposal_id, &user) {
             return Err(VaultError::TooManyStakers);
@@ -8777,18 +10046,25 @@ impl VaultContract {
         if proposal.enacted || env.ledger().sequence() > proposal.ends_at {
             return Err(VaultError::BatchKycTooLarge);
         }
+        if proposal_cancel::is_cancelled(&env, proposal_id) {
+            return Err(VaultError::BatchKycTooLarge);
+        }
 
-        let (total_weight, cap_bps) = balance::get_proposal_vote_snapshot(&env, proposal_id)
-            .ok_or(VaultError::PositionNotFound)?;
-        let weight = if cap_bps == 0 {
-            raw_weight
-        } else {
-            let cap = total_weight
-                .checked_mul(i128::from(cap_bps))
-                .ok_or(VaultError::ArithmeticError)?
-                / i128::from(BOOST_BPS_BASE);
-            raw_weight.min(cap)
+        let raw_weight = crate::governance_source::raw_weight(&env, &gov_source, &user)?;
+        if raw_weight <= 0 && gov_source.mode != crate::governance_source::GovernanceSource::Stake
+        {
+            return Err(VaultError::PositionNotFound);
+        }
+        // Apply weighting mode snapshotted at proposal creation time so that
+        // a mode change by the admin never alters an already-open proposal.
+        let own_weight = match proposal.weight_mode {
+            VoteWeightMode::Linear => raw_weight,
+            VoteWeightMode::Quadratic => crate::quadratic_vote::isqrt(raw_weight),
         };
+        let delegated_weight = balance::get_delegated_vote_weight(&env, &user);
+        let weight = own_weight
+            .checked_add(delegated_weight)
+            .ok_or(VaultError::ArithmeticError)?;
 
         if support {
             proposal.votes_for = proposal
@@ -8803,6 +10079,12 @@ impl VaultContract {
         }
         balance::set_proposal(&env, proposal_id, &proposal);
         balance::set_voted(&env, proposal_id, &user);
+        let receipt = crate::storage::VoteReceipt {
+            support,
+            weight,
+            ledger: env.ledger().sequence(),
+        };
+        balance::set_vote_receipt(&env, proposal_id, &user, &receipt);
         events::proposal_voted(
             &env,
             &user,
@@ -8815,8 +10097,10 @@ impl VaultContract {
     }
 
     /// Enact a proposal after its voting period ends. Callable by anyone
-    /// (permissionless keeper call) — the change only applies if
-    /// `votes_for > votes_against`; otherwise the proposal is still marked
+    /// (permissionless keeper call) — the change only applies if the proposal
+    /// meets the quorum and pass threshold snapshotted at creation (issue #712),
+    /// or `votes_for > votes_against` when none were configured; otherwise the
+    /// proposal is still marked
     /// enacted (so it cannot be retried) but no parameter changes.
     ///
     /// Reverts with `PositionNotFound` if the proposal does not exist,
@@ -8828,17 +10112,54 @@ impl VaultContract {
         if proposal.enacted {
             return Err(VaultError::AlreadyInitialized);
         }
-        if env.ledger().sequence() <= proposal.ends_at {
+        if proposal_cancel::is_cancelled(&env, proposal_id) {
+            return Err(VaultError::BatchKycTooLarge);
+        }
+        let now = env.ledger().sequence();
+        if now <= proposal.ends_at {
             return Err(VaultError::EpochNotFinalized);
+        }
+        // Guardian veto safeguard: a proposal that passed its vote must sit
+        // through its execution delay before it can be enacted, giving the
+        // guardian a window to veto it (see `guardian_veto.rs`). A failed
+        // proposal has nothing to veto, so it needs no delay.
+        if proposal.votes_for > proposal.votes_against {
+            let executable_at = proposal
+                .ends_at
+                .saturating_add(guardian_veto::execution_delay_ledgers(&env));
+            if now < executable_at {
+                return Err(VaultError::EpochNotFinalized);
+            }
+            if let Some(window) = crate::proposal_window::execution_window_opt(&env) {
+                if now > executable_at.saturating_add(window) {
+                    soroban_sdk::panic_with_error!(
+                        &env,
+                        crate::proposal_window::ProposalWindowError::ProposalExpired
+                    );
+                }
+            }
         }
         // Issue #241: a vetoed proposal can never be enacted, even if it
         // passed the vote threshold.
         if balance::get_proposal_vetoer(&env, proposal_id).is_some() {
             return Err(VaultError::BatchKycTooLarge);
         }
+        // A guardian veto, like the stake-weighted one above, permanently
+        // blocks enactment.
+        if guardian_veto::is_vetoed(&env, proposal_id) {
+            return Err(VaultError::BatchKycTooLarge);
+        }
 
         proposal.enacted = true;
-        if proposal.votes_for > proposal.votes_against {
+        // Issue #712: quorum, then threshold, from the params snapshotted at
+        // creation (simple majority when none were configured).
+        #[cfg(feature = "governance")]
+        if crate::governance_params::passes(
+            &env,
+            proposal_id,
+            proposal.votes_for,
+            proposal.votes_against,
+        )? {
             match proposal.parameter {
                 ProposableParam::RewardRate => {
                     let rate = u32::try_from(proposal.new_value)
@@ -8878,6 +10199,7 @@ impl VaultContract {
         if open_count > 0 {
             balance::set_open_proposal_count(&env, open_count - 1);
         }
+        crate::proposal_limits::mark_proposal_terminal(&env, proposal_id);
         events::proposal_enacted(
             &env,
             proposal_id,
@@ -8885,6 +10207,15 @@ impl VaultContract {
             proposal.new_value,
             total_votes,
             env.ledger().sequence(),
+        );
+        // Resolve this proposal's bond (if any) purely on whether it
+        // reached quorum, independent of whether it passed or failed — see
+        // `proposal_requirements.rs` for why.
+        proposal_requirements::settle_bond(
+            &env,
+            proposal_id,
+            proposal.votes_for,
+            proposal.votes_against,
         );
         Ok(())
     }
@@ -8896,10 +10227,20 @@ impl VaultContract {
 
     // ── Issue #256: governance vote weight delegation ──────────────────────────
 
-    /// Delegate `user`'s governance vote weight to `delegate`. Delegation is
-    /// one hop only: a delegate who has received weight cannot delegate their
-    /// own weight onward. Self-delegation and cycles revert with `NotADelegate`.
-    /// Re-delegating removes the prior delegate's contribution.
+    /// Delegate `user`'s governance vote weight to `delegate`. Once
+    /// delegated, `delegate`'s own `vote()` calls count `user`'s live weight
+    /// (staked amount at the time each vote is cast) in addition to their
+    /// own, and `user` can no longer call `vote()` directly (reverts
+    /// `Unauthorized`) until they revoke.
+    ///
+    /// Self-delegation (`delegate == user`) is a no-op, equivalent to no
+    /// delegation. Re-delegating to a new address first removes the prior
+    /// delegation's contribution to that delegate's combined weight.
+    ///
+    /// One hop only: reverts `NotADelegate` (reused — closest existing error
+    /// for "this address isn't a valid delegation target") if `delegate` has
+    /// themselves delegated their vote weight elsewhere. Reverts
+    /// `PositionNotFound` if `user` has no active stake.
     pub fn delegate_vote_weight(
         env: Env,
         user: Address,
@@ -8908,10 +10249,7 @@ impl VaultContract {
         user.require_auth();
 
         if delegate == user {
-            return Err(VaultError::NotADelegate);
-        }
-        if balance::get_delegated_vote_weight(&env, &user) > 0 {
-            return Err(VaultError::NotADelegate);
+            return Ok(());
         }
         if balance::get_vote_delegate(&env, &delegate).is_some() {
             return Err(VaultError::NotADelegate);
@@ -9366,6 +10704,7 @@ impl VaultContract {
     /// `soroban_sdk::crypto::Sha256`). Each proof step hashes
     /// `hash(left || right)` to walk up to the root, matching the convention
     /// used by the off-chain proof generator.
+    /// `root` must be exactly `MERKLE_ROOT_HASH_LEN` bytes (SHA-256).
     pub fn publish_merkle_root(
         env: Env,
         admin: Address,
@@ -9374,6 +10713,9 @@ impl VaultContract {
         total_claimable: i128,
     ) -> Result<(), VaultExtError> {
         admin::require_admin_as(&env, &admin)?;
+        if root.len() != MERKLE_ROOT_HASH_LEN {
+            return Err(VaultExtError::MerkleInvalidProof);
+        }
 
         let mr = MerkleRoot {
             root,
@@ -9614,7 +10956,7 @@ impl VaultContract {
         env: Env,
         other_pools: Vec<Address>,
     ) -> Result<Vec<PoolComparison>, VaultExtError> {
-        if other_pools.len() > 5 {
+        if other_pools.len() > MAX_COMPARISON_POOLS {
             return Err(VaultExtError::TooManyPools);
         }
 
@@ -9867,7 +11209,8 @@ impl VaultContract {
 
     // ── Issue #238: loyalty milestone badges ───────────────────────────────────
 
-    /// Admin registers a new milestone. Max 10 milestones may be configured.
+    /// Admin registers a new milestone. Max 10 milestones; `name` is limited
+    /// to `MAX_MILESTONE_NAME_LEN` bytes (excess returns `InvalidMultisigConfig`).
     ///
     /// Reverts with `TooManyMilestones` if the cap is already reached.
     pub fn add_milestone(
@@ -9879,6 +11222,9 @@ impl VaultContract {
     ) -> Result<u32, VaultExtError> {
         admin::require_admin_as(&env, &admin)?;
 
+        if name.len() > MAX_MILESTONE_NAME_LEN {
+            return Err(VaultExtError::InvalidMultisigConfig);
+        }
         let mut milestones = balance::get_milestones(&env);
         if milestones.len() >= MAX_MILESTONES {
             return Err(VaultExtError::TooManyMilestones);
@@ -9974,6 +11320,8 @@ impl VaultContract {
 
     /// Caller sets their own price condition; once satisfied, it waives
     /// their position's early-exit lock-up penalty (see `check_and_release`).
+    /// `asset_id` is limited to `MAX_ASSET_ID_LEN` bytes (excess returns
+    /// `UnsupportedInputToken`).
     ///
     /// Reverts with `ZeroAmount` if `trigger_price` is not positive.
     pub fn set_price_condition(
@@ -9986,6 +11334,9 @@ impl VaultContract {
         user.require_auth();
         if trigger_price <= 0 {
             return Err(VaultExtError::ZeroAmount);
+        }
+        if asset_id.len() > MAX_ASSET_ID_LEN {
+            return Err(VaultExtError::UnsupportedInputToken);
         }
         let condition = PriceCondition {
             trigger_price,
@@ -10095,6 +11446,11 @@ impl VaultContract {
         }
 
         balance::set_proposal_vetoer(&env, proposal_id, &user);
+        crate::proposal_limits::mark_proposal_terminal(&env, proposal_id);
+        let open_count = balance::get_open_proposal_count(&env);
+        if open_count > 0 {
+            balance::set_open_proposal_count(&env, open_count - 1);
+        }
         events::proposal_vetoed(&env, &user, proposal_id, stake_bps, env.ledger().sequence());
         Ok(())
     }
@@ -10520,7 +11876,7 @@ impl VaultContract {
         for _ in 0..periods {
             table.push_back(current);
             // Simple compound: current += current * rate_bps / 10000
-            let reward = current.saturating_mul(rate) / 10_000i128;
+            let reward = current.saturating_mul(rate) / crate::constants::BPS_DENOMINATOR;
             current = current.saturating_add(reward);
         }
 
@@ -10562,8 +11918,19 @@ impl VaultContract {
             return Err(VaultError::Unauthorized);
         }
 
-        storage::Storage::get_merger_proposal(&env, &source_pool)
-            .ok_or(VaultError::Unauthorized)?;
+        let current_ledger = env.ledger().sequence();
+        if current_shares == 0 {
+            env.storage().persistent().set(
+                &DataKey::StakedAtLedger(beneficiary.clone()),
+                &current_ledger,
+            );
+            balance::set_last_claim_ledger(&env, &beneficiary, current_ledger);
+            let total_stakers = balance::get_total_stakers(&env);
+            balance::set_total_stakers(&env, total_stakers + 1);
+            let mut all_stakers = balance::get_all_stakers(&env);
+            all_stakers.push_back(beneficiary.clone());
+            balance::set_all_stakers(&env, &all_stakers);
+            events::position_opened(&env, &beneficiary, amount);
 
         storage::Storage::remove_merger_proposal(&env, &source_pool);
         Ok(())
@@ -10615,16 +11982,18 @@ impl VaultContract {
         balance::set_cohort_stats(env, stats.cohort_id, &stats);
     }
 
-    /// Records a stake against the staker's cohort. `is_new_position` is true
-    /// when this stake opened a position (first ever, or after a full exit);
-    /// `member_count` only ever grows on an address's very first stake, so the
-    /// retention rate `active_members / member_count` stays meaningful.
-    fn cohort_record_stake(env: &Env, user: &Address, amount: i128, is_new_position: bool) {
-        let is_first_ever = balance::get_cohort_of(env, user).is_none();
-        let cohort_id = Self::cohort_for_user(env, user);
-        let mut stats = Self::cohort_stats_or_new(env, cohort_id);
-        if is_first_ever {
-            stats.member_count = stats.member_count.saturating_add(1);
+    /// Admin: slash a user's staked principal. Can be called while paused.
+    /// `admin_addr` must equal the stored admin address; mismatches return `Unauthorized`.
+    /// Returns the actual slashed token amount.
+    pub fn slash(
+        env: Env,
+        admin_addr: Address,
+        user: Address,
+        amount: i128,
+    ) -> Result<i128, VaultError> {
+        let stored_admin = admin::get_admin(&env)?;
+        if admin_addr != stored_admin {
+            return Err(VaultError::Unauthorized);
         }
         stats.total_staked = stats.total_staked.saturating_add(amount);
         if is_new_position {
@@ -10658,32 +12027,18 @@ impl VaultContract {
 
     // ── Issue #258: pool whitelabel branding ────────────────────────────────────
 
-    /// Admin sets the pool's whitelabel identity. Overwrites any previous
-    /// branding wholesale — there is no per-field update.
-    ///
-    /// Each field is byte-length capped (`display_name` 50, `logo_hash` 64,
-    /// `website_url` 200, `twitter_handle` 16). Exceeding a cap reverts with
-    /// the `VaultFeatureError` variant that names the offending field, since a
-    /// `#[contracterror]` variant cannot carry the field name as a payload.
-    /// Empty fields are allowed — a pool may set only the subset it has.
-    pub fn set_branding(
-        env: Env,
-        admin: Address,
-        config: BrandingConfig,
-    ) -> Result<(), VaultFeatureError> {
-        admin::require_admin_as(&env, &admin)?;
+        // actual_slash_amount = min(requested, position_amount)
+        let actual = if amount > position_amount {
+            position_amount
+        } else {
+            amount
+        };
 
-        if config.display_name.len() > MAX_BRANDING_NAME_LEN {
-            return Err(VaultFeatureError::InvalidBrandingDisplayName);
-        }
-        if config.logo_hash.len() > MAX_BRANDING_LOGO_LEN {
-            return Err(VaultFeatureError::InvalidBrandingLogoHash);
-        }
-        if config.website_url.len() > MAX_BRANDING_URL_LEN {
-            return Err(VaultFeatureError::InvalidBrandingWebsiteUrl);
-        }
-        if config.twitter_handle.len() > MAX_BRANDING_TWITTER_LEN {
-            return Err(VaultFeatureError::InvalidBrandingTwitterHandle);
+        // compute shares to remove corresponding to `actual` (may round)
+        let mut shares_to_remove =
+            balance::amount_to_shares(total_shares, total_deposited, actual).unwrap_or(user_shares);
+        if shares_to_remove > user_shares {
+            shares_to_remove = user_shares;
         }
 
         balance::set_branding(&env, &config);
@@ -10897,36 +12252,24 @@ impl VaultContract {
         Ok(())
     }
 
-    /// Read-only query for the current flash-stake fee in basis points.
-    pub fn get_flash_stake_fee_bps(env: Env) -> u32 {
-        balance::get_flash_stake_fee_bps(&env)
+    /// Ledger-days estimate until a given pending reward is accrued.
+    ///
+    /// Uses 5 seconds per ledger (Stellar's approximate close time) and 86 400 seconds per day.
+    /// Returns `u32::MAX` when `ledgers_to_target` returns `u32::MAX`.
+    pub fn days_to_target(env: Env, user: Address, target_reward: i128) -> Result<u32, VaultError> {
+        let ledgers = Self::ledgers_to_target(env, user, target_reward)?;
+        if ledgers == u32::MAX {
+            return Ok(u32::MAX);
+        }
+        let days = ((ledgers as u64) * 5).div_ceil(86400);
+        Ok(days.min(u32::MAX as u64) as u32)
     }
 
     /// Stakes and unstakes `amount` within a single call, leaving behind a
     /// permanent on-chain receipt that `user` held `amount` at this ledger.
     /// Useful for snapshot-based airdrops and eligibility checks.
-    ///
-    /// Both legs are token transfers into and straight back out of the
-    /// contract: no shares are minted, so zero ledgers elapse against the
-    /// position and no reward accrues, and no lock-up or early-exit penalty
-    /// can apply — the exit is immediate by construction. Routing through the
-    /// regular `stake`/`unstake` path instead would subject a flash stake to
-    /// cooldown, lock-up and penalty rules the issue explicitly excludes.
-    ///
-    /// `set_flash_stake_fee_bps()` is deducted from `amount` before the
-    /// remainder is returned; the fee goes to the slash treasury when one is
-    /// configured, otherwise to the admin. The receipt always records the full
-    /// pre-fee `amount`, since that is what was actually held.
-    pub fn flash_stake(
-        env: Env,
-        user: Address,
-        amount: i128,
-    ) -> Result<FlashStakeReceipt, VaultFeatureError> {
-        user.require_auth();
-        if amount <= 0 {
-            return Err(VaultFeatureError::ZeroAmount);
-        }
-        Self::require_not_paused(&env)?;
+    pub fn flash_stake(env: Env, user: Address, amount: i128) -> Result<i128, VaultFeatureError> {
+        Self::require_not_paused(&env, crate::pause_mask::PAUSE_DEPOSIT)?;
 
         let token_addr = Self::token_address(&env)?;
         let token_client = token::Client::new(&env, &token_addr);
@@ -10951,16 +12294,21 @@ impl VaultContract {
             .ok_or(VaultFeatureError::ArithmeticError)?
             / BOOST_BPS_BASE as i128;
         if fee > 0 {
+            // Issue #754: recycle a configured share into the reward pool
+            // before revenue-share/slash-treasury routing.
+            let recyclable_fee = fee
+                - crate::vault::fee_recycle::recycle_fee(&env, fee)
+                    .map_err(|_| VaultFeatureError::ArithmeticError)?;
             let rev_share_portion = if let Some(rev_cfg) = balance::get_revenue_sharing_config(&env) {
                 if rev_cfg.share_bps > 0 {
-                    (fee * rev_cfg.share_bps as i128) / BOOST_BPS_BASE as i128
+                    (recyclable_fee * rev_cfg.share_bps as i128) / BOOST_BPS_BASE as i128
                 } else {
                     0
                 }
             } else {
                 0
             };
-            let treasury_fee = fee - rev_share_portion;
+            let treasury_fee = recyclable_fee - rev_share_portion;
             if rev_share_portion > 0 {
                 let rev_pool = balance::get_revenue_share_pool(&env);
                 balance::set_revenue_share_pool(&env, rev_pool + rev_share_portion);
@@ -11109,13 +12457,10 @@ impl VaultContract {
             return Err(VaultFeatureError::InsufficientRewardPool);
         }
 
-        let reward_token = Self::loan_token(&env)?;
-        token::Client::new(&env, &reward_token).transfer(
-            &env.current_contract_address(),
-            &user,
-            &amount,
-        );
-        balance::set_reward_pool_balance(&env, reward_pool - amount);
+        let total_shares = balance::get_total_shares(&env);
+        let total_deposited = balance::get_total_deposited(&env);
+        let position_amount = balance::shares_to_amount(total_shares, total_deposited, from_shares)
+            .ok_or(VaultError::ArithmeticError)?;
 
         loan.principal += amount;
         balance::set_loan(&env, &user, &loan);
@@ -11318,13 +12663,24 @@ impl VaultContract {
         };
         Self::accrue_loan_interest(env, &mut loan)?;
 
-        let debt = loan
-            .principal
-            .checked_add(loan.interest_accrued)
-            .ok_or(VaultError::ArithmeticError)?;
-        if debt <= 0 {
-            balance::remove_loan(env, user);
-            return Ok((reward, 0));
+        // Trim existing leaderboard to new size if necessary
+        if n > 0 {
+            let board: Vec<LeaderboardEntry> = env
+                .storage()
+                .instance()
+                .get(&DataKey::Leaderboard)
+                .unwrap_or(Vec::new(&env));
+            if board.len() as u32 > n {
+                let mut trimmed: Vec<LeaderboardEntry> = Vec::new(&env);
+                let mut i = 0u32;
+                while i < n {
+                    trimmed.push_back(board.get(i).unwrap());
+                    i += 1;
+                }
+                env.storage()
+                    .instance()
+                    .set(&DataKey::Leaderboard, &trimmed);
+            }
         }
 
         let applied = if reward < debt { reward } else { debt };
@@ -11361,19 +12717,26 @@ impl VaultContract {
         balance::set_sunset_state(&env, SunsetState::SunsetAnnounced);
         balance::set_grace_period_end(&env, grace_period_end);
 
-        events::sunset_announced(&env, &admin, grace_period_end, ledger);
-        events::sunset_stage_changed(&env, SunsetState::SunsetAnnounced, ledger);
-        Ok(())
-    }
-
-    /// Admin opens the grace period: `SunsetAnnounced` -> `GracePeriodActive`.
-    /// New stakes are blocked from this point on (enforced in `do_stake`);
-    /// `unstake`/`claim` remain open so stakers can exit voluntarily.
-    pub fn start_grace_period(env: Env, admin: Address) -> Result<(), VaultFeatureError> {
-        admin::require_admin_as(&env, &admin)?;
-
-        if balance::get_sunset_state(&env) != SunsetState::SunsetAnnounced {
-            return Err(VaultFeatureError::InvalidSunsetTransition);
+        while remaining > 0 {
+            let interval = if remaining < claim_interval {
+                remaining
+            } else {
+                claim_interval
+            };
+            let reward = Self::reward_for_ledgers(
+                current_amount,
+                rate_bps,
+                multiplier,
+                BOOST_BPS_BASE,
+                interval,
+            )?;
+            total_reward = total_reward
+                .checked_add(reward)
+                .ok_or(VaultError::ArithmeticError)?;
+            current_amount = current_amount
+                .checked_add(reward)
+                .ok_or(VaultError::ArithmeticError)?;
+            remaining -= interval;
         }
 
         balance::set_sunset_state(&env, SunsetState::GracePeriodActive);
@@ -11396,11 +12759,8 @@ impl VaultContract {
             return Err(VaultFeatureError::InvalidSunsetTransition);
         }
 
-        balance::set_sunset_state(&env, SunsetState::ForceResolutionActive);
-        let ledger = env.ledger().sequence();
-        events::sunset_stage_changed(&env, SunsetState::ForceResolutionActive, ledger);
-        Ok(())
-    }
+        let base_reward =
+            Self::reward_for_ledgers(amount, rate_bps, BOOST_BPS_BASE, BOOST_BPS_BASE, ledgers)?;
 
     /// Admin force-unstakes `user`'s entire position without their auth,
     /// paying principal plus any accrued reward and waiving every penalty
@@ -11414,8 +12774,30 @@ impl VaultContract {
     ) -> Result<i128, VaultFeatureError> {
         admin::require_admin_as(&env, &admin)?;
 
-        if balance::get_sunset_state(&env) != SunsetState::ForceResolutionActive {
-            return Err(VaultFeatureError::InvalidSunsetTransition);
+        while index < schedule.len() {
+            let (tier_ledger, tier_multiplier) = schedule.get(index).unwrap();
+            if tier_ledger <= cursor {
+                current_multiplier = tier_multiplier;
+                index += 1;
+                continue;
+            }
+            if tier_ledger >= ledgers {
+                break;
+            }
+            let segment = tier_ledger - cursor;
+            let segment_reward = Self::reward_for_ledgers(
+                amount,
+                rate_bps,
+                current_multiplier,
+                BOOST_BPS_BASE,
+                segment,
+            )?;
+            boosted_reward = boosted_reward
+                .checked_add(segment_reward)
+                .ok_or(VaultError::ArithmeticError)?;
+            cursor = tier_ledger;
+            current_multiplier = tier_multiplier;
+            index += 1;
         }
 
         let shares = balance::get_shares(&env, &user);
@@ -11528,12 +12910,16 @@ impl VaultContract {
         balance::get_revenue_sharing_config(&env)
     }
 
+    /// `merkle_root` must be exactly `REVENUE_MERKLE_ROOT_HASH_LEN` bytes (SHA-256).
     pub fn distribute_revenue(
         env: Env,
         admin: Address,
         merkle_root: soroban_sdk::Bytes,
     ) -> Result<(), VaultFeatureError> {
         admin::require_admin_as(&env, &admin)?;
+        if merkle_root.len() != REVENUE_MERKLE_ROOT_HASH_LEN {
+            return Err(VaultFeatureError::RevenueShareInvalidProof);
+        }
 
         let total_amount = balance::get_revenue_share_pool(&env);
         if total_amount <= 0 {
@@ -11561,8 +12947,14 @@ impl VaultContract {
     ) -> Result<(), VaultFeatureError> {
         user.require_auth();
 
-        if amount <= 0 {
-            return Err(VaultFeatureError::ZeroAmount);
+        // If cooldown is enabled, force use of request_unstake/execute_unstake flow
+        let cooldown: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::CooldownPeriod)
+            .unwrap_or(0);
+        if cooldown > 0 {
+            return Err(VaultError::UseCooldownFlow);
         }
 
         let mr = balance::get_revenue_share_merkle_root(&env)
@@ -11768,7 +13160,7 @@ impl VaultContract {
         Self::require_not_stopped(&env)?;
         Self::require_not_shutting_down(&env)?;
         Self::require_not_sunsetting(&env)?;
-        Self::require_not_paused(&env)?;
+        Self::require_not_paused(&env, crate::pause_mask::PAUSE_DEPOSIT)?;
 
         if amount <= 0 {
             return Err(VaultError::ZeroAmount);
@@ -11794,6 +13186,9 @@ impl VaultContract {
         let shares =
             balance::amount_to_shares(total_shares, total_deposited, amount)
                 .ok_or(VaultError::ArithmeticError)?;
+
+        // Issue #871: the launch bonus is credited to the recipient position.
+        let shares = crate::early_bird::record_and_bonus(&env, &recipient, shares);
 
         balance::set_shares(&env, &recipient, shares);
         balance::set_staked_at_ledger(&env, &recipient, env.ledger().sequence());
@@ -11876,7 +13271,7 @@ impl VaultContract {
             return Ok(0);
         }
         let position_amount = (shares * total_deposited) / total_shares;
-        let bonus = (position_amount * bonus_bps as i128) / 10_000;
+        let bonus = (position_amount * bonus_bps as i128) / crate::constants::BPS_DENOMINATOR;
         if bonus <= 0 {
             return Ok(0);
         }
@@ -11901,7 +13296,17 @@ impl VaultContract {
         Ok(bonus)
     }
 
-    // ── Issue #314: withdrawal receipt NFT ───────────────────────────────────
+    fn accrue_rewards(env: &Env, user: &Address, current_shares: i128) -> Result<(), VaultError> {
+        let current_ledger = env.ledger().sequence();
+        let checkpoint = balance::get_reward_checkpoint_ledger(env, user).unwrap_or(current_ledger);
+        let additional_reward = Self::reward_between_ledgers(
+            env,
+            user,
+            current_shares,
+            checkpoint,
+            current_ledger,
+            true,
+        )?;
 
     /// Read-only query: get a withdrawal receipt by ID.
     pub fn get_withdrawal_receipt(
@@ -11966,14 +13371,7 @@ impl VaultContract {
         balance::get_lot_size(&env)
     }
 
-    /// Helper: round down to nearest valid lot multiple. Read-only, does not modify state.
-    pub fn get_nearest_valid_amount(env: Env, amount: i128) -> i128 {
-        let lot_size = balance::get_lot_size(&env);
-        if lot_size <= 1 || amount <= 0 {
-            return amount;
-        }
-        (amount / lot_size) * lot_size
-    }
+            let (campaign_mult, next_campaign_boundary) = Self::campaign_info_at(cursor, &campaign);
 
     // ── Issue #286: debt NFT collateral ──────────────────────────────────────
 
@@ -12122,7 +13520,7 @@ impl VaultContract {
     ) -> Result<(), VaultFeatureError> {
         admin::require_admin_as(&env, &admin)?;
 
-        if pools.len() > 10 {
+        if pools.len() > MAX_COMPETITOR_POOLS {
             return Err(VaultFeatureError::TooManyCompetitors);
         }
 
@@ -12208,8 +13606,14 @@ impl VaultContract {
         if my_amount <= 0 || their_amount <= 0 {
             return Err(VaultFeatureError::ZeroAmount);
         }
-        if balance::get_shares(&env, &user) == 0 || balance::get_shares(&env, &counterparty) == 0 {
-            return Err(VaultFeatureError::PositionNotFound);
+        if reward_dec > stake_dec {
+            let factor = 10i128.pow(reward_dec - stake_dec);
+            amount
+                .checked_mul(factor)
+                .ok_or(VaultError::ArithmeticError)
+        } else {
+            let factor = 10i128.pow(stake_dec - reward_dec);
+            Ok(amount / factor)
         }
 
         let user_pos_amount = balance::shares_to_amount(
@@ -12263,7 +13667,7 @@ impl VaultContract {
         offer_id: u32,
     ) -> Result<(), VaultFeatureError> {
         counterparty.require_auth();
-        Self::require_not_paused(&env)?;
+        Self::require_not_paused(&env, crate::pause_mask::PAUSE_TRANSFER)?;
 
         let offer_key = Self::swap_offer_key(&env, offer_id);
         let offer: SwapOffer = env
@@ -12299,8 +13703,11 @@ impl VaultContract {
             0
         };
 
-        if offerer_offer_shares == 0 || counterparty_offer_shares == 0 {
-            return Err(VaultFeatureError::ZeroAmount);
+                env.storage()
+                    .instance()
+                    .set(&DataKey::Leaderboard, &final_board);
+                return;
+            }
         }
 
         let new_offerer_shares = offerer_shares - offerer_offer_shares + counterparty_offer_shares;
@@ -12598,39 +14005,1051 @@ impl VaultContract {
 
     pub fn execute_fee_buyback(env: Env, admin: Address) -> Result<(), VaultFeatureError> {
         admin::require_admin_as(&env, &admin)?;
-
-        if !balance::fee_buyback_enabled(&env) {
-            return Err(VaultFeatureError::FeeBuybackNotEnabled);
+        let user_shares = balance::get_shares(env, staker);
+        if user_shares < shares {
+            return Err(VaultError::InsufficientShares);
         }
-
-        let reserve = balance::get_unstake_fee_reserve(&env);
-        if reserve <= 0 {
-            return Err(VaultFeatureError::ZeroAmount);
-        }
-
-        let stake_token = Self::token_address(&env)?;
-        let reward_token = balance::get_reward_token(&env).unwrap_or(stake_token.clone());
-
-        let burned_amount = if reward_token == stake_token {
-            reserve
+        // Issue #548: withdrawals only draw from unlocked share tranches.
+        crate::vault_extensions_546_549::enforce_unlocked(env, staker, shares)?;
+        let total_shares = balance::get_total_shares(env);
+        let total_deposited = balance::get_total_deposited(env);
+        let amount = balance::shares_to_amount(total_shares, total_deposited, shares)
+            .ok_or(VaultError::ArithmeticError)?;
+        // Circuit breaker: revert and auto-pause if this single withdrawal
+        // exceeds the configured fraction of total pool value (issue CB).
+        crate::circuit_breaker::check(env, amount)?;
+        let token_addr = Self::token_address(env)?;
+        // Issue #525: withdrawals are fee-free for the whole sunset window, so
+        // a sunsetting user exits at full value. Everything below is already
+        // gated on `fee > 0`, so a zero fee also skips the treasury/buyback
+        // routing and the protocol-fee accounting. Issue #705: same waiver
+        // while the pool is withdraw-only.
+        let unstake_fee_bps = if balance::get_sunset_exit_deadline(env).is_some()
+            || withdraw_only_mode::is_active(env)
+            || crate::rage_quit::is_active(env)
+        {
+            0
         } else {
-            let router =
-                balance::get_dex_router(&env).ok_or(VaultFeatureError::NoDexRouterConfigured)?;
-            let router_client = DexRouterClient::new(&env, &router);
-            router_client.swap(
-                &stake_token,
-                &reward_token,
-                &reserve,
-                &0,
-                &env.current_contract_address(),
-            )
+            crate::vault_extensions_538_541::get_effective_unstake_fee_bps(env, &token_addr)
         };
+        let fee = amount
+            .checked_mul(unstake_fee_bps as i128)
+            .and_then(|v| v.checked_div(crate::constants::BPS_DENOMINATOR))
+            .ok_or(VaultError::ArithmeticError)?;
+        let payout = amount.checked_sub(fee).ok_or(VaultError::ArithmeticError)?;
+        // Issue #554: per-user rolling 24h cap on the gross amount withdrawn.
+        crate::daily_withdrawal_limit::enforce_and_record(env, staker, amount)?;
+        let token_client = token::Client::new(env, &token_addr);
+        token_client.transfer(&env.current_contract_address(), staker, &payout);
+        balance::set_shares(env, staker, user_shares - shares);
+        balance::set_total_shares(env, total_shares.checked_sub(shares).ok_or(VaultError::ArithmeticError)?);
+        balance::set_total_deposited(env, total_deposited - amount);
+        if fee > 0 {
+            balance::add_protocol_fee_collected(env, fee);
+            // Issue #704: the insurance share comes off the top of the fee.
+            let insurance_share =
+                crate::vault_extensions_701_704::take_insurance_share(env, fee)?;
+            let distributable_fee = fee
+                .checked_sub(insurance_share)
+                .ok_or(VaultError::ArithmeticError)?;
+            let treasury_share =
+                crate::community_treasury::route_fee_revenue(env, distributable_fee)?;
+            let remaining_fee = distributable_fee
+                .checked_sub(treasury_share)
+                .ok_or(VaultError::ArithmeticError)?;
+            
+            if let Some(split) = Self::get_treasury_split(env.clone()) {
+                let token_addr = Self::token_address(env)?;
+                let token_client = token::Client::new(env, &token_addr);
+                for i in 0..split.recipients.len() {
+                    let recipient = split.recipients.get(i).unwrap();
+                    let bps = split.bps_shares.get(i).unwrap();
+                    let amount = (remaining_fee * (bps as i128)) / crate::constants::BPS_DENOMINATOR;
+                    if amount > 0 {
+                        token_client.transfer(&env.current_contract_address(), &recipient, &amount);
+                    }
+                }
+            } else {
+                let recipients = balance::get_fee_recipients(env);
+                if !recipients.is_empty() {
+                    Self::distribute_fee(env, &token_addr, remaining_fee, &recipients);
+                } else if balance::fee_buyback_enabled(env) {
+                    balance::add_unstake_fee_reserve(env, remaining_fee);
+                } else {
+                    let reward_pool = balance::get_reward_pool_balance(env);
+                    balance::set_reward_pool_balance(env, reward_pool + remaining_fee);
+                    balance::add_treasury_balance(env, &token_addr, remaining_fee);
+                }
+            }
+        }
+        // Issue #453: trigger mirroring for unstake
+        #[cfg(feature = "mirroring")]
+        crate::position_mirroring::maybe_mirror_action(
+            env,
+            staker,
+            symbol_short!("unstake"),
+            amount,
+        );
+        crate::activity_log::record(
+            env,
+            staker,
+            crate::activity_log::ActivityKind::Withdrawal,
+            amount,
+            shares,
+        );
+        // Issue #544: single-shot low-balance alert on state-changing calls.
+        crate::vault_extensions_542_545::check_and_emit_low_balance(env);
+        // Issue #589: best-effort instance TTL bump on a high-traffic path.
+        crate::ttl_management::bump(env);
+        // Extend the staker's own position/checkpoint/settings entries so a
+        // dormant position isn't archived while the user is actively withdrawing.
+        crate::user_ttl::bump_entries(env, staker);
+        Ok(amount)
+    }
 
-        let reward_token_client = token::Client::new(&env, &reward_token);
-        reward_token_client.burn(&env.current_contract_address(), &burned_amount);
+    fn do_claim(env: &Env, staker: &Address) -> Result<i128, VaultError> {
+        Self::require_not_paused(env, crate::pause_mask::PAUSE_CLAIM)?;
+        let accrued = balance::get_accrued_reward(env, staker);
+        if accrued == 0 {
+            return Ok(0);
+        }
+        if crate::peg_stabilization::emissions_halted(env) {
+            return Ok(0);
+        }
+        // Issue #524: the reward itself is paid in the configured reward token,
+        // which falls back to the deposit token when none is configured. The gas
+        // rebate below stays on the deposit token, because that is the token
+        // `fund_gas_rebate_pool` takes the rebate funds in.
+        let reward_token_addr = Self::reward_token_address(env)?;
+        let reward_token_client = token::Client::new(env, &reward_token_addr);
+        let token_addr = Self::token_address(env)?;
+        let token_client = token::Client::new(env, &token_addr);
+        // Ensure contract has enough balance (mock in tests will handle)
+        balance::set_accrued_reward(env, staker, 0);
+        let total_paid = balance::get_total_rewards_paid(env);
+        balance::set_total_rewards_paid(env, total_paid + accrued);
 
-        balance::set_unstake_fee_reserve(&env, 0);
-        balance::add_fees_burned(&env, burned_amount);
+        let bounty_contribution =
+            crate::stake_funded_bug_bounty::deduct_bounty_contribution(env, staker, accrued);
+        let reward_after_bounty = accrued.saturating_sub(bounty_contribution);
+        let user_payout = crate::claim_fee::apply_claim_fee(env, staker, reward_after_bounty)?;
+        // Deduct mirror performance fee when the follower has opted in; net
+        // payout to the follower is reduced and the fee goes directly to the leader.
+        #[cfg(feature = "mirroring")]
+        let user_payout =
+            crate::position_mirroring::apply_mirror_perf_fee(env, staker, user_payout)?;
+
+        if user_payout > 0 {
+            reward_token_client.transfer(&env.current_contract_address(), staker, &user_payout);
+        }
+
+        // Issue #569: pay the configured gas rebate out of its dedicated pool,
+        // alongside (never instead of) the reward. A pool that can't cover the
+        // rebate silently skips it; the claim itself is never blocked.
+        let rebate_amount: i128 = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("gas_amt"))
+            .unwrap_or(0);
+        if rebate_amount > 0 {
+            let rebate_pool = Self::gas_rebate_pool(env);
+            if rebate_pool >= rebate_amount {
+                Self::set_gas_rebate_pool(env, rebate_pool - rebate_amount);
+                token_client.transfer(&env.current_contract_address(), staker, &rebate_amount);
+                events::gas_rebate_paid(env, staker, rebate_amount);
+            }
+        }
+
+        crate::reward_token_audit_trail::log_reward_movement(
+            env,
+            crate::reward_token_audit_trail::MovementType::RewardPaid,
+            env.current_contract_address(),
+            staker.clone(),
+            user_payout,
+            String::from_str(env, "claim"),
+        );
+
+        crate::position_value_appreciation_log::maybe_auto_snapshot(env, staker);
+
+        events::claimed(env, staker, user_payout, env.ledger().sequence());
+        crate::claim_receipts::record_receipt(env, staker, user_payout, &reward_token_addr, staker, 0);
+        // Issue #544: single-shot low-balance alert on state-changing calls.
+        crate::vault_extensions_542_545::check_and_emit_low_balance(env);
+        // Extend the claimer's own position/checkpoint/settings entries so a
+        // dormant position isn't archived while the user is actively claiming.
+        crate::user_ttl::bump_entries(env, staker);
+        Ok(user_payout)
+    }
+}
+
+#[contractimpl]
+impl VaultContract {
+    // ── Issue #568: unique depositor count cap ──────────────────────────────
+
+    /// Sets the maximum number of unique depositor addresses the pool will
+    /// accept (issue #568). Admin only. `0` disables the cap.
+    ///
+    /// Distinct from a TVL cap: this limits the *number of distinct addresses*
+    /// regardless of how much any one of them deposits. Existing depositors are
+    /// never blocked from adding to their position once the cap is reached.
+    pub fn set_max_depositor_count(env: Env, admin: Address, count: u32) -> Result<(), VaultError> {
+        admin.require_auth();
+        if admin != admin::get_admin(&env)? {
+            return Err(VaultError::Unauthorized);
+        }
+        env.storage()
+            .instance()
+            .set(&symbol_short!("dep_cap"), &count);
+        Ok(())
+    }
+
+    /// Read-only query for the admin-configured unique-depositor cap
+    /// (issue #568). `0` means the cap is disabled.
+    pub fn get_max_depositor_count(env: Env) -> u32 {
+        env.storage()
+            .instance()
+            .get(&symbol_short!("dep_cap"))
+            .unwrap_or(0)
+    }
+
+    /// Read-only query for the number of unique depositor addresses that have
+    /// ever deposited into the pool (issue #568).
+    pub fn get_depositor_count(env: Env) -> u32 {
+        Self::depositor_count(&env)
+    }
+
+    // ── Issue #523: top-depositor leaderboard ──────────────────────────────
+
+    /// Read-only leaderboard of the largest depositor positions (issue #523),
+    /// so a frontend can render a leaderboard and pool concentration is
+    /// visible at a glance without paging through every position off-chain.
+    ///
+    /// Returns up to `limit` `(depositor, position_size)` pairs sorted
+    /// descending by position size, where size is the depositor's share
+    /// balance converted at the current share price (`shares_to_amount`, i.e.
+    /// stake-token units, not raw shares — every depositor converts at the
+    /// same price, so the ordering is the same either way, but the converted
+    /// value is what a leaderboard should display). `limit` is clamped to
+    /// `MAX_TOP_DEPOSITORS` (50), and `0` returns an empty vec. Depositors
+    /// with no position left are skipped.
+    ///
+    /// # Order
+    /// Descending by position size (`i128` stake-token amount); ties break on
+    /// lexicographically smaller `Address` string (issue #920).
+    ///
+    /// No auth required, no state changes, no events, so it is cheap and safe
+    /// to poll.
+    ///
+    /// # Read bounds
+    ///
+    /// One instance read for the staker registry, two for the share price
+    /// (`total_shares`, `total_deposited`), and at most `MAX_DEPOSITOR_SCAN`
+    /// persistent share-balance reads. The running ranking is trimmed back to
+    /// `limit` rows as it is built, so memory never exceeds that cap: worst
+    /// case ~200 persistent reads plus 3 instance reads, no matter how many
+    /// depositors the pool has.
+    ///
+    /// Those bounds are also the honest caveat. The scan is a full pass over
+    /// the registry, truncated at `MAX_DEPOSITOR_SCAN` depositors *in
+    /// registration order*, so on a pool larger than that a later depositor
+    /// is simply not considered and this is a partial leaderboard, not a
+    /// global one. That ceiling is the price of a bounded read; if a pool ever
+    /// needs to grow past it, the fix is a maintained sorted top-N index
+    /// updated on deposit/unstake rather than a wider scan here.
+    pub fn get_top_depositors(env: Env, limit: u32) -> Vec<(Address, i128)> {
+        let limit = limit.min(MAX_TOP_DEPOSITORS);
+        if limit == 0 {
+            return Vec::new(&env);
+        }
+        Self::rank_top_depositors(&env, limit)
+    }
+
+    // ── Issue #569: reward-claim gas rebate ────────────────────────────────
+
+    /// Funds the dedicated gas-rebate pool (issue #569). Admin only. `amount`
+    /// is transferred from `admin` into the contract and tracked in a pool
+    /// separate from the reward pool, so claims can never drain staker rewards
+    /// to pay a rebate.
+    pub fn fund_gas_rebate_pool(env: Env, admin: Address, amount: i128) -> Result<(), VaultError> {
+        admin.require_auth();
+        if admin != admin::get_admin(&env)? {
+            return Err(VaultError::Unauthorized);
+        }
+        if amount <= 0 {
+            return Err(VaultError::ZeroAmount);
+        }
+        let token_addr = Self::token_address(&env)?;
+        // Issue #512: credit what actually arrived, not the stated amount.
+        let amount = crate::transfer_safety::pull_tokens(&env, &token_addr, &admin, amount)?;
+        Self::set_gas_rebate_pool(&env, Self::gas_rebate_pool(&env) + amount);
+        Ok(())
+    }
+
+    /// Sets the fixed per-claim gas rebate (issue #569). Admin only. `0`
+    /// disables rebates. The rebate is paid from the dedicated gas-rebate pool
+    /// only while that pool can cover it, and is never taken from the reward
+    /// pool; a depleted pool never blocks a claim.
+    pub fn set_gas_rebate_amount(env: Env, admin: Address, amount: i128) -> Result<(), VaultError> {
+        admin.require_auth();
+        if admin != admin::get_admin(&env)? {
+            return Err(VaultError::Unauthorized);
+        }
+        if amount < 0 {
+            return Err(VaultError::ZeroAmount);
+        }
+        env.storage()
+            .instance()
+            .set(&symbol_short!("gas_amt"), &amount);
+        Ok(())
+    }
+
+    /// Read-only query for the currently funded gas-rebate pool balance
+    /// (issue #569).
+    pub fn get_gas_rebate_pool(env: Env) -> i128 {
+        Self::gas_rebate_pool(&env)
+    }
+
+    /// Read-only query for the configured per-claim gas rebate (issue #569).
+    /// `0` means rebates are disabled.
+    pub fn get_gas_rebate_amount(env: Env) -> i128 {
+        env.storage()
+            .instance()
+            .get(&symbol_short!("gas_amt"))
+            .unwrap_or(0)
+    }
+
+    // ── Issue #570: deposit-side preview ───────────────────────────────────
+
+    /// Estimates the shares a deposit of `amount` would mint right now, without
+    /// changing state (issue #570). Mirrors `stake`/`do_stake_inner`'s share
+    /// math exactly, so a `preview_deposit` call followed by a real deposit of
+    /// the same amount (with no price movement between them) mints exactly the
+    /// previewed number of shares. No auth required. Returns `0` for
+    /// zero/negative amounts and on arithmetic overflow.
+    pub fn preview_deposit(env: Env, amount: i128) -> i128 {
+        if amount <= 0 {
+            return 0;
+        }
+        let total_shares = balance::get_total_shares(&env);
+        let total_deposited = balance::get_total_deposited(&env);
+        balance::amount_to_shares(total_shares, total_deposited, amount).unwrap_or(0)
+    }
+
+    // ── Issue #571: indexing guidance ──────────────────────────────────────
+
+    /// Static, documentation-as-code guidance for third-party indexers
+    /// (issue #571). Read-only, no auth, no state. The returned string is a
+    /// stable, hand-maintained contract describing which events are safe to
+    /// rely on for off-chain indexing and which internal counters are the
+    /// source of truth for vault state.
+    pub fn get_indexing_recommendations(env: Env) -> String {
+        String::from_str(
+            &env,
+            "Stellar DeFi Vault indexing guidance (issue #571). \
+Source of truth: read get_depositor_count(), shares_of(), staked_amount(), \
+preview_redeem()/preview_deposit(), and the pool/counter getters; do not infer \
+balances from events alone. Events are emitted exactly once per successful \
+state change and are safe to index: 'deposit' fires once per successful \
+stake/deposit; 'claimed' fires once per successful claim that paid a non-zero \
+reward; 'gas_rbt' fires only when a gas rebate was actually paid, so it may be \
+absent even on a successful claim; 'cap_upd' fires on admin pool-cap updates. \
+Events may be absent when a call reverts, when a claim had nothing to pay, or \
+when an optional bonus pool is empty. Counter semantics: total_shares and \
+total_deposited are authoritative for the share price; per-user share balances \
+are authoritative over reconstructed event deltas. Indexers must tolerate \
+absent events and must not treat event presence as proof of a balance.",
+        )
+    }
+
+    // ── Shared helpers ─────────────────────────────────────────────────────
+
+    /// Ranks registered depositors by position size, highest first, keeping at
+    /// most `limit` rows (issue #523). `limit` must be non-zero;
+    /// `get_top_depositors()` clamps it. Ties break on lexicographically smaller
+    /// address (issue #920).
+    ///
+    /// Reads `total_shares`/`total_deposited` once and reuses them for every
+    /// depositor, so the whole scan costs one registry read plus one share read
+    /// per depositor examined — at most `MAX_DEPOSITOR_SCAN` of those. This is
+    /// the same descending-insertion idiom `competitive_season` uses for its
+    /// season-end ranking.
+    fn rank_top_depositors(env: &Env, limit: u32) -> Vec<(Address, i128)> {
+        let total_shares = balance::get_total_shares(env);
+        let total_deposited = balance::get_total_deposited(env);
+        let all_stakers = balance::get_all_stakers(env);
+
+        let mut ranked: Vec<(Address, i128)> = Vec::new(env);
+        let scan_len = all_stakers.len().min(MAX_DEPOSITOR_SCAN);
+
+        for i in 0..scan_len {
+            let depositor = all_stakers.get(i).unwrap();
+            let shares = balance::get_shares(env, &depositor);
+            if shares <= 0 {
+                continue;
+            }
+            // `None` means the conversion overflowed, which is not a size we
+            // can rank, so it drops out along with exited positions.
+            let size =
+                balance::shares_to_amount(total_shares, total_deposited, shares).unwrap_or(0);
+            if size <= 0 {
+                continue;
+            }
+
+            let mut inserted = false;
+            for j in 0..ranked.len() {
+                let (ref r_addr, r_size) = ranked.get(j).unwrap();
+                if crate::vec_ordering::rank_by_amount_desc(
+                    size,
+                    &depositor,
+                    r_size,
+                    r_addr,
+                ) {
+                    ranked.insert(j, (depositor.clone(), size));
+                    inserted = true;
+                    break;
+                }
+            }
+            if !inserted {
+                ranked.push_back((depositor.clone(), size));
+            }
+
+            // Trim as we go so memory stays bounded by `limit` however many
+            // depositors are scanned.
+            while ranked.len() > limit {
+                ranked.pop_back();
+            }
+        }
+
+        ranked
+    }
+
+    fn depositor_count(env: &Env) -> u32 {
+        env.storage()
+            .instance()
+            .get(&symbol_short!("dep_cnt"))
+            .unwrap_or(0)
+    }
+
+    /// Admin: set the inactivity threshold in ledgers.
+    ///
+    /// Positions that have not claimed or updated in more than this many ledgers
+    /// since their last activity can be flagged by `flag_frozen`. Pass `0` to
+    /// disable the threshold (threshold is informational only — no automatic
+    /// freezing occurs).
+    pub fn set_inactivity_threshold(
+        env: Env,
+        admin: Address,
+        ledgers: u32,
+    ) -> Result<(), VaultError> {
+        admin::require_admin(&env)?;
+        let _ = admin;
+        env.storage()
+            .instance()
+            .set(&DataKey::InactivityThreshold, &ledgers);
+        Ok(())
+    }
+
+    /// Registers `user` as a depositor exactly once, enforcing the configured
+    /// unique-depositor cap only for addresses that have never deposited
+    /// before (issue #568).
+    fn register_depositor(env: &Env, user: &Address) -> Result<(), VaultError> {
+        if Self::depositor_registered(env, user) {
+            return Ok(());
+        }
+        let cap: u32 = env
+            .storage()
+            .instance()
+            .get(&symbol_short!("dep_cap"))
+            .unwrap_or(0);
+        if cap != 0 && Self::depositor_count(env) >= cap {
+            return Err(VaultError::DepositorCapReached);
+        }
+        env.storage()
+            .persistent()
+            .set(&(symbol_short!("dep_reg"), user.clone()), &true);
+        env.storage()
+            .instance()
+            .set(&symbol_short!("dep_cnt"), &(Self::depositor_count(env) + 1));
+        Ok(())
+    }
+
+    /// Read-only: returns `true` when the user's position carries a frozen flag.
+    pub fn is_frozen(env: Env, user: Address) -> bool {
+        env.storage().persistent().has(&DataKey::FrozenAt(user))
+    }
+
+    /// Admin: remove the frozen flag from a user's position.
+    pub fn unfreeze(env: Env, admin: Address, user: Address) -> Result<(), VaultError> {
+        admin::require_admin(&env)?;
+        let _ = admin;
+        env.storage().persistent().remove(&DataKey::FrozenAt(user));
+        Ok(())
+    }
+}
+
+#[contractimpl]
+impl VaultContract {
+/// Admin-only paginated query over all registered staking positions.
+///
+/// Returns up to `page_size` `(Address, StakePosition)` pairs in insertion
+/// order (first-stake first). `page` is zero-indexed. Reverts with
+/// `PageSizeTooLarge` when `page_size > 20` to cap per-call compute.
+/// Returns an empty vec when `page` is past the last page. Users with
+/// zero shares are skipped silently. Admin auth required.
+pub fn view_all_positions(
+    env: Env,
+    page: u32,
+    page_size: u32,
+) -> Result<Vec<(Address, StakePosition)>, VaultError> {
+    admin::require_admin(&env)?;
+    if page_size == 0 || page_size > 20 {
+        return Err(VaultError::PageSizeTooLarge);
+    }
+
+    let all_stakers = balance::get_all_stakers(&env);
+    let start = page * page_size;
+    let mut results: Vec<(Address, StakePosition)> = Vec::new(&env);
+
+    let mut i = start;
+    while i < all_stakers.len() && i < start + page_size {
+        let user = all_stakers.get(i).unwrap();
+        if let Some(pos) = Self::build_position(&env, &user)? {
+            results.push_back((user, pos));
+        }
+        i += 1;
+    }
+
+    Ok(results)
+}
+
+// --- Issue #101: frozen position mechanism ---
+
+/// Admin: set the inactivity threshold in ledgers.
+///
+/// Positions that have not claimed or updated in more than this many ledgers
+/// since their last activity can be flagged by `flag_frozen`. Pass `0` to
+/// disable the threshold (threshold is informational only — no automatic
+/// freezing occurs).
+pub fn set_inactivity_threshold(env: Env, admin: Address, ledgers: u32) -> Result<(), VaultError> {
+    admin::require_admin(&env)?;
+    let _ = admin;
+    env.storage()
+        .instance()
+        .set(&DataKey::InactivityThreshold, &ledgers);
+    Ok(())
+}
+
+/// Admin: mark a user's position as frozen.
+///
+/// Freezing is informational only — it does not block stake, unstake, or
+/// claim operations. Emits `FrozenPosition` with the current ledger.
+/// Reverts with `PositionNotFound` when the user has no active stake.
+pub fn flag_frozen(env: Env, admin: Address, user: Address) -> Result<(), VaultError> {
+    admin::require_admin(&env)?;
+    let _ = admin;
+    if balance::get_shares(&env, &user) == 0 {
+        return Err(VaultError::PositionNotFound);
+    }
+    let frozen_at = env.ledger().sequence();
+    env.storage()
+        .persistent()
+        .set(&DataKey::FrozenAt(user.clone()), &frozen_at);
+    let admin_addr = admin::get_admin(&env)?;
+    events::frozen_position(&env, &admin_addr, &user, frozen_at);
+    Ok(())
+}
+
+/// Read-only: returns `true` when the user's position carries a frozen flag.
+pub fn is_frozen(env: Env, user: Address) -> bool {
+    env.storage().persistent().has(&DataKey::FrozenAt(user))
+}
+
+/// Admin: remove the frozen flag from a user's position.
+pub fn unfreeze(env: Env, admin: Address, user: Address) -> Result<(), VaultError> {
+    admin::require_admin(&env)?;
+    let _ = admin;
+    env.storage().persistent().remove(&DataKey::FrozenAt(user));
+    Ok(())
+}
+
+// --- Issue #102: reward_per_token_per_ledger metric ---
+
+/// Read-only metric: reward earned per staked token per ledger at the current rate.
+///
+/// Returns `reward_rate_bps / (10_000 * STELLAR_LEDGERS_PER_YEAR)`.
+///
+/// Note: integer division causes this to truncate to 0 for all practical
+/// rate values (e.g. 500 bps / 63_072_000_000 = 0). Callers that need
+/// sub-integer precision should multiply the rate by the position size
+/// first, then divide. Returns 0 when rate is zero or total staked is zero.
+/// No auth required.
+pub fn reward_per_token_per_ledger(env: Env) -> i128 {
+    let rate_bps = balance::get_reward_rate_bps(&env);
+    if rate_bps == 0 {
+        return 0;
+    }
+    let total_staked = balance::get_total_deposited(&env);
+    if total_staked == 0 {
+        return 0;
+    }
+    (rate_bps as i128) / (BOOST_BPS_BASE as i128 * STELLAR_LEDGERS_PER_YEAR as i128)
+}
+
+// --- Issue #103: user_summary aggregated query ---
+
+/// Read-only aggregate: returns the user's position, pending reward, and
+/// pool-share fraction (in basis points) in a single contract call.
+///
+/// `pool_share_bps` is `user_shares * 10_000 / total_shares` (0 when no
+/// shares exist globally). Returns `UserSummary { position: [empty],
+/// pending_reward: 0, pool_share_bps: 0 }` for users with no stake.
+/// No auth required.
+pub fn user_summary(env: Env, user: Address) -> Result<UserSummary, VaultError> {
+    let position = Self::build_position(&env, &user)?;
+    let pending_reward = Self::pending_reward(&env, &user)?;
+    let user_shares = balance::get_shares(&env, &user);
+    let total_shares = balance::get_total_shares(&env);
+    let pool_share_bps = if total_shares == 0 || user_shares == 0 {
+        0
+    } else {
+        user_shares
+            .checked_mul(BOOST_BPS_BASE as i128)
+            .unwrap_or(0)
+            .checked_div(total_shares)
+            .unwrap_or(0)
+    };
+    let position_vec = match &position {
+        Some(p) => Vec::from_array(&env, [p.clone()]),
+        None => Vec::new(&env),
+    };
+    Ok(UserSummary {
+        position: position_vec,
+        pending_reward,
+        pool_share_bps,
+    })
+}
+
+// ── Issue #105: stake history ─────────────────────────────────────────────
+
+/// Returns the last (up to 5) stake/unstake actions for `user`.
+///
+/// Returns an empty vec for a user who has never staked. No auth required.
+pub fn stake_history(env: Env, user: Address) -> Vec<StakeHistoryEntry> {
+    let key = (soroban_sdk::Symbol::new(&env, "stkh"), user);
+    env.storage()
+        .persistent()
+        .get(&key)
+        .unwrap_or_else(|| Vec::new(&env))
+}
+
+// ── Issue #104: interface detection ──────────────────────────────────────
+
+/// The compile-time set of interfaces this deployment supports.
+///
+/// `Base` is always present. `Lockup` and `Whitelist` are supported because
+/// the vault includes lock-period and whitelist features. `Compounding`,
+/// `EpochMode`, and `VestingSchedule` are NOT included in this build.
+const SUPPORTED_INTERFACES: &'static [InterfaceId] = &[
+    InterfaceId::Base,
+    InterfaceId::Lockup,
+    InterfaceId::Whitelist,
+];
+
+/// Returns `true` if this contract deployment supports the given interface.
+///
+/// Callers can use this for on-chain feature detection before invoking
+/// optional functions. No auth required, no state changes.
+pub fn supports_interface(_env: Env, interface: InterfaceId) -> bool {
+    Self::SUPPORTED_INTERFACES.contains(&interface)
+}
+
+// ── Issue #106: KYC enforcement ───────────────────────────────────────────
+
+/// Toggle global KYC enforcement on or off (admin only).
+///
+/// When `required` is `true`, only addresses marked approved via
+/// `set_kyc_status` may call `stake`. Existing positions are unaffected —
+/// users can always unstake and claim regardless of KYC status.
+pub fn set_kyc_required(env: Env, required: bool) -> Result<(), VaultError> {
+    admin::require_admin(&env)?;
+    env.storage()
+        .instance()
+        .set(&DataKey::KycRequired, &required);
+    Ok(())
+}
+
+/// Approve or revoke KYC status for a specific address (admin only).
+///
+/// Revoking KYC does not auto-unstake an existing position — it only
+/// prevents the user from adding new stake while KYC enforcement is on.
+pub fn set_kyc_status(env: Env, user: Address, approved: bool) -> Result<(), VaultError> {
+    admin::require_admin(&env)?;
+    env.storage()
+        .persistent()
+        .set(&DataKey::KycApproved(user), &approved);
+    Ok(())
+}
+
+/// Returns `true` if `user` has been marked KYC-approved by the admin.
+///
+/// Note: returns `false` when KYC enforcement is off — query
+/// `kyc_required` separately if you need to distinguish these cases.
+/// No auth required.
+pub fn is_kyc_approved(env: Env, user: Address) -> bool {
+    env.storage()
+        .persistent()
+        .get(&DataKey::KycApproved(user))
+        .unwrap_or(false)
+}
+
+// ── Issue #107: permanent emergency stop ──────────────────────────────────
+
+/// Permanently freeze the contract — no new stakes will ever be accepted.
+///
+/// **This action is irreversible.** Once triggered, `stake` is permanently
+/// blocked, and `pause`/`unpause` both revert with `ContractStopped`.
+/// `unstake` and `claim` continue to work so all users can exit safely.
+///
+/// Emits the `stopped` event. Can be called even when the contract is
+/// already paused. Admin only.
+pub fn emergency_stop(env: Env) -> Result<(), VaultError> {
+    admin::require_admin(&env)?;
+    env.storage().instance().set(&DataKey::Stopped, &true);
+    let admin = admin::get_admin(&env)?;
+    events::stopped(&env, &admin);
+    Ok(())
+}
+
+/// Returns `true` if the contract has been permanently stopped.
+///
+/// No auth required.
+pub fn is_stopped(env: Env) -> bool {
+    env.storage()
+        .instance()
+        .get(&DataKey::Stopped)
+        .unwrap_or(false)
+}
+
+// ── Issue #98: can_unstake pre-flight check ────────────────────────────────
+
+/// Read-only pre-flight check that simulates whether an unstake of the given
+/// `amount` (in token units) would succeed for `user`, without modifying
+/// any state or requiring authentication.
+///
+/// Mirrors the exact same checks as `do_unstake` in the same order so the
+/// result accurately reflects what would happen on-chain.
+pub fn can_unstake(env: Env, user: Address, amount: i128) -> UnstakeCheckResult {
+    let stored_paused: bool = env
+        .storage()
+        .instance()
+        .get(&DataKey::Paused)
+        .unwrap_or(false);
+    // Issue #556: reflect a due `pause_until` schedule without mutating
+    // state, per this function's read-only contract.
+    let paused = stored_paused
+        && balance::get_scheduled_unpause(&env)
+            .map(|target| env.ledger().sequence() < target)
+            .unwrap_or(true);
+    if paused {
+        return UnstakeCheckResult::PoolPaused;
+    }
+
+    let user_shares = balance::get_shares(&env, &user);
+    if user_shares == 0 {
+        return UnstakeCheckResult::NoPosition;
+    }
+
+    if amount <= 0 {
+        return UnstakeCheckResult::InsufficientAmount;
+    }
+
+    if let Some(limit) = balance::get_withdrawal_limit(&env) {
+        if amount > limit {
+            return UnstakeCheckResult::InsufficientAmount;
+        }
+        (rate_bps as i128) / (BOOST_BPS_BASE as i128 * STELLAR_LEDGERS_PER_YEAR as i128)
+    }
+
+    if user_shares < amount {
+        return UnstakeCheckResult::InsufficientAmount;
+    }
+
+    /// Read-only aggregate: returns the user's position, pending reward, and
+    /// pool-share fraction (in basis points) in a single contract call.
+    ///
+    /// `pool_share_bps` is `user_shares * 10_000 / total_shares` (0 when no
+    /// shares exist globally). Returns `UserSummary { position: [] (empty),
+    /// pending_reward: 0, pool_share_bps: 0 }` for users with no stake.
+    /// No auth required.
+    pub fn user_summary(env: Env, user: Address) -> Result<UserSummary, VaultError> {
+        let position_opt = Self::build_position(&env, &user)?;
+        let pending_reward = Self::pending_reward(&env, &user)?;
+        let user_shares = balance::get_shares(&env, &user);
+        let total_shares = balance::get_total_shares(&env);
+        let pool_share_bps = if total_shares == 0 || user_shares == 0 {
+            0
+        } else {
+            user_shares
+                .checked_mul(BOOST_BPS_BASE as i128)
+                .unwrap_or(0)
+                .checked_div(total_shares)
+                .unwrap_or(0)
+        };
+        let mut position: Vec<StakePosition> = Vec::new(&env);
+        if let Some(p) = position_opt {
+            position.push_back(p);
+        }
+        Ok(UserSummary {
+            position,
+            pending_reward,
+            pool_share_bps,
+        })
+    }
+
+    // Update streaks for active users
+    i = 0;
+    while i < active_users.len() {
+        let user = active_users.get(i).unwrap();
+        let mut streak = balance::get_user_streak(&env, &user).unwrap_or(StakeStreak {
+            current_streak: 0,
+            longest_streak: 0,
+            last_active_wave: 0,
+        });
+
+        if last_wave > 0 && streak.last_active_wave == last_wave {
+            streak.current_streak += 1;
+        } else {
+            streak.current_streak = 1;
+        }
+
+        if streak.current_streak > streak.longest_streak {
+            streak.longest_streak = streak.current_streak;
+        }
+        streak.last_active_wave = wave_id;
+
+        balance::set_user_streak(&env, &user, &streak);
+        i += 1;
+    }
+
+    balance::set_last_recorded_wave(&env, wave_id);
+    Ok(())
+}
+
+/// Read-only query for a user's staking streak.
+///
+/// Returns a `StakeStreak` with `current_streak`, `longest_streak`, and
+/// `last_active_wave`. Returns default (all zeros) if no streak data exists.
+/// No auth required.
+pub fn get_streak(env: Env, user: Address) -> StakeStreak {
+    balance::get_user_streak(&env, &user).unwrap_or(StakeStreak {
+        current_streak: 0,
+        longest_streak: 0,
+        last_active_wave: 0,
+    })
+}
+
+// ── Issue #131: get_estimated_annual_reward ────────────────────────────────
+
+/// Read-only calculator: estimated annual reward for a given stake amount.
+///
+/// Returns the estimated annual reward for `amount` at the current
+/// `reward_rate_bps`, without requiring an actual position or auth.
+/// Formula: `amount * reward_rate_bps / 10000`.
+/// Returns 0 if rate is 0 or amount is 0.
+///
+/// **Note:** This is a simplified estimate that does not account for
+/// boost multipliers, campaign bonuses, or compounding effects. Actual
+/// rewards will vary based on rate changes over time and pool conditions.
+///
+/// No authentication required. Works for any hypothetical amount.
+pub fn get_estimated_annual_reward(env: Env, amount: i128) -> i128 {
+    if amount == 0 {
+        return 0;
+    }
+    let rate_bps = balance::get_reward_rate_bps(&env);
+    if rate_bps == 0 {
+        return 0;
+    }
+    amount
+        .checked_mul(rate_bps as i128)
+        .unwrap_or(0)
+        .checked_div(BOOST_BPS_BASE as i128)
+        .unwrap_or(0)
+}
+
+// ── Issue #130: bulk_set_kyc ──────────────────────────────────────────────
+
+/// Admin: set KYC status for multiple addresses in one call.
+///
+/// Each `(Address, bool)` pair in `approvals` sets the KYC status for that
+/// address. Maximum 50 entries per call — reverts with `BatchKycTooLarge`
+/// if exceeded. Emits one `kyc_status_changed` event per address updated.
+/// Admin auth required.
+///
+/// **Note:** This function is idempotent — setting an address to its
+/// current status still updates the storage and emits an event.
+pub fn bulk_set_kyc(
+    env: Env,
+    admin: Address,
+    approvals: Vec<(Address, bool)>,
+) -> Result<(), VaultError> {
+    admin::require_admin(&env)?;
+    let _ = admin; // follows existing admin patterns
+
+    if approvals.len() > MAX_KYC_APPROVALS {
+        return Err(VaultError::BatchKycTooLarge);
+    }
+    crate::vec_unique::ensure_unique_address_pairs_bool(&approvals)
+        .map_err(crate::vec_unique::into_vault_error)?;
+
+    let mut i = 0u32;
+    while i < approvals.len() {
+        let (user, approved) = approvals.get(i).unwrap();
+        env.storage()
+            .persistent()
+            .set(&DataKey::KycApproved(user.clone()), &approved);
+        events::kyc_status_changed(&env, &user, approved);
+        i += 1;
+    }
+
+    Ok(())
+}
+
+// ── Issue #129: auto-pause on low reward token balance ────────────────────
+
+/// Admin: set the reward token balance threshold for auto-pause.
+///
+/// When the reward token balance drops below `threshold` after a claim,
+/// unstake auto-claim, or batch_claim, the pool automatically pauses.
+/// Pass `0` to disable auto-pause (no threshold check). Admin can manually
+/// unpause after funding the contract with more reward tokens.
+///
+/// **Note:** Auto-pause does not prevent users from unstaking their
+/// principal — it only blocks new stakes (same as manual pause).
+pub fn set_reward_threshold(env: Env, admin: Address, threshold: i128) -> Result<(), VaultError> {
+    admin::require_admin(&env)?;
+    let _ = admin;
+
+    if threshold < 0 {
+        return Err(VaultError::ZeroAmount);
+    }
+
+    let threshold_key = soroban_sdk::symbol_short!("rwd_thr");
+    env.storage().instance().set(&threshold_key, &threshold);
+    Ok(())
+}
+
+/// Read-only query for the current reward threshold.
+///
+/// Returns 0 if auto-pause is disabled. No auth required.
+pub fn get_reward_threshold(env: Env) -> i128 {
+    let threshold_key = soroban_sdk::symbol_short!("rwd_thr");
+    env.storage().instance().get(&threshold_key).unwrap_or(0)
+}
+
+// ── Issue #127: stake_weighted_average_duration ────────────────────────────
+
+/// Read-only: stake-weighted average duration of all positions.
+///
+/// Returns the average number of ledgers that stakers have been in the pool,
+/// weighted by their stake amount. Formula:
+/// `sum(position.amount * (current_ledger - position.staked_at_ledger)) / total_staked`
+///
+/// Returns 0 if no stakers or total staked is 0. Larger stake amounts have
+/// more influence on the average. Integer arithmetic truncates fractional
+/// ledgers. No auth required.
+    pub fn stake_weighted_average_duration(env: Env) -> u32 {
+    let all_stakers = balance::get_all_stakers(&env);
+    if all_stakers.is_empty() {
+        return 0;
+    }
+
+    let total_staked = balance::get_total_deposited(&env);
+    if total_staked == 0 {
+        return 0;
+    }
+
+    let current_ledger = env.ledger().sequence();
+    let total_shares = balance::get_total_shares(&env);
+
+    let mut weighted_sum: i128 = 0;
+    let mut i = 0u32;
+
+    while i < all_stakers.len() {
+        let user = all_stakers.get(i).unwrap();
+        let shares = balance::get_shares(&env, &user);
+
+        if shares > 0 {
+            if let Some(amount) = balance::shares_to_amount(total_shares, total_staked, shares) {
+                if let Some(staked_at) = env
+                    .storage()
+                    .persistent()
+                    .get::<_, u32>(&DataKey::StakedAtLedger(user.clone()))
+                {
+                    let duration = current_ledger.saturating_sub(staked_at);
+                    if let Some(weighted) = amount.checked_mul(duration as i128) {
+                        weighted_sum = weighted_sum.saturating_add(weighted);
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+
+    if total_staked == 0 {
+        return 0;
+    }
+
+    (weighted_sum / total_staked) as u32
+}
+
+    // ── Issue #534: per-position custom reward multiplier ──────────────────
+
+    /// Admin-only: set a custom reward multiplier for a specific user's position.
+    /// Applied multiplicatively on top of any existing boost schedule multiplier.
+    pub fn set_position_multiplier(
+        env: Env,
+        admin: Address,
+        user: Address,
+        multiplier_bps: u32,
+        expires_at: Option<u32>,
+    ) -> Result<(), VaultError> {
+        crate::position_multiplier::set(&env, &admin, &user, multiplier_bps, expires_at)
+    }
+
+    /// Read-only: get the position multiplier for a user, if set and not expired.
+    pub fn get_position_multiplier(env: Env, user: Address) -> Option<(u32, Option<u32>)> {
+        crate::position_multiplier::get(&env, &user)
+    }
+
+    // ── Issue #535: withdrawal destination override ────────────────────────
+
+    /// Withdraw by burning `shares`, sending underlying tokens to `recipient`.
+    /// Requires `user` auth only — `recipient` does not need to authorize.
+    pub fn withdraw_to(
+        env: Env,
+        user: Address,
+        shares: i128,
+        recipient: Address,
+    ) -> Result<i128, VaultError> {
+        if shares <= 0 {
+            return Err(VaultError::ZeroAmount);
+        }
+        user.require_auth();
+        crate::address_blocklist::require_withdrawal_allowed(&env, &user, &recipient)?;
+        crate::withdrawal_allowlist::require_destination_allowed(&env, &user, &recipient)?;
+
+        let user_shares = balance::get_shares(&env, &user);
+        if user_shares < shares {
+            return Err(VaultError::InsufficientShares);
+        }
+
+        // Issue #548: same unlocked-tranche gate as `do_unstake`.
+        crate::vault_extensions_546_549::enforce_unlocked(&env, &user, shares)?;
+
+        // Apply daily withdrawal limit check
+        let projected = Self::projected_unstake_amount(&env, shares)?;
+        crate::daily_withdrawal_limit::enforce_and_record(&env, &user, projected)?;
 
         events::fee_buyback_executed(&env, &admin, reserve, burned_amount, env.ledger().sequence());
         Ok(())
@@ -12834,6 +15253,7 @@ impl VaultContract {
         Ok(())
     }
 
+    /// Stake on behalf of a user from a contract caller.
     pub fn stake_via_contract(
         env: Env,
         contract: Address,
@@ -12853,19 +15273,12 @@ impl VaultContract {
             return Err(VaultFeatureError::ContractDelegatePerCallExceeded);
         }
 
-        let new_total_used = delegate
-            .total_used
-            .checked_add(amount)
-            .ok_or(VaultFeatureError::ArithmeticError)?;
-        if new_total_used > delegate.total_authorized {
-            return Err(VaultFeatureError::ContractDelegateCapExceeded);
-        }
+        let user_amount =
+            match balance::shares_to_amount(total_shares, total_deposited, user_shares) {
+                Some(a) => a,
+                None => return 0,
+            };
 
-        // Pull `amount` from the delegate contract's own balance, hand it to
-        // `beneficiary`, then let `do_stake_inner` pick it straight back up —
-        // the same same-transaction relay `swap_and_stake` uses so the
-        // resulting position, whitelist/cap/min-stake checks, and
-        // bookkeeping all attribute to `beneficiary` unchanged.
         let stake_token = Self::token_address(&env)?;
         let token_client = token::Client::new(&env, &stake_token);
         token_client.transfer(&contract, &beneficiary, &amount);
@@ -12877,4 +15290,395 @@ impl VaultContract {
 
         Ok(shares)
     }
+
+    // ── Issue #536: inactivity decay configuration ────────────────────────
+
+    /// Admin-only: configure inactivity-based reward decay.
+    pub fn set_inactivity_decay(
+        env: Env,
+        admin: Address,
+        threshold_ledgers: u32,
+        decay_bps_per_period: u32,
+    ) -> Result<(), VaultError> {
+        crate::inactivity_decay::set_config(&env, &admin, threshold_ledgers, decay_bps_per_period)
+    }
+
+    /// Read-only: get the last interaction ledger for a user.
+    pub fn get_last_interaction(env: Env, user: Address) -> u32 {
+        crate::inactivity_decay::get_last_interaction(&env, &user)
+    }
+
+    // ── Issue #537: batch deposit for multiple beneficiaries ───────────────
+
+    /// Deposit on behalf of multiple beneficiaries in one transaction.
+    /// Arrays must match in length, max 20 entries.
+    /// Reverts entirely if any single entry would fail.
+    pub fn deposit_for_many(
+        env: Env,
+        caller: Address,
+        beneficiaries: Vec<Address>,
+        amounts: Vec<i128>,
+    ) -> Result<(), VaultError> {
+        caller.require_auth();
+
+        // Issue #525: batch deposits are deposits too.
+        Self::require_no_sunset(&env)?;
+
+        if beneficiaries.len() != amounts.len() {
+            return Err(VaultError::ArithmeticError);
+        }
+        if beneficiaries.len() > MAX_BATCH_ENTRIES {
+            return Err(VaultError::BatchTooLarge);
+        }
+        if beneficiaries.is_empty() {
+            return Err(VaultError::ZeroAmount);
+        }
+        crate::vec_unique::ensure_unique_addresses(&beneficiaries)
+            .map_err(crate::vec_unique::into_vault_error)?;
+
+        // Pre-validate all entries (all-or-nothing)
+        let min_stake = balance::get_min_stake(&env);
+        let mut total_amount: i128 = 0;
+        let mut i = 0u32;
+        while i < beneficiaries.len() {
+            let amount = amounts.get(i).unwrap();
+            if amount <= 0 {
+                return Err(VaultError::ZeroAmount);
+            }
+            if min_stake > 0 && amount < min_stake {
+                return Err(VaultError::BelowMinimumStake);
+            }
+            total_amount = total_amount
+                .checked_add(amount)
+                .ok_or(VaultError::ArithmeticError)?;
+            i += 1;
+        }
+
+        // Transfer tokens from caller to contract
+        let token_addr = Self::token_address(&env)?;
+        // Issue #512: measure what actually arrived. If a fee-on-transfer
+        // token delivered less, each beneficiary is credited pro-rata.
+        let received =
+            crate::transfer_safety::pull_tokens(&env, &token_addr, &caller, total_amount)?;
+
+        // Credit each beneficiary individually
+        let total_shares = balance::get_total_shares(&env);
+        let total_deposited = balance::get_total_deposited(&env);
+        let mut new_total_shares = total_shares;
+        let mut new_total_deposited = total_deposited;
+
+        let mut i = 0u32;
+        while i < beneficiaries.len() {
+            let beneficiary = beneficiaries.get(i).unwrap();
+            let stated = amounts.get(i).unwrap();
+            let amount = if received == total_amount {
+                stated
+            } else {
+                stated
+                    .checked_mul(received)
+                    .and_then(|v| v.checked_div(total_amount))
+                    .ok_or(VaultError::ArithmeticError)?
+            };
+            let shares = balance::amount_to_shares(total_shares, total_deposited, amount)
+                .ok_or(VaultError::ArithmeticError)?;
+
+            // Issue #871: the launch bonus applies per beneficiary.
+            let shares = crate::early_bird::record_and_bonus(&env, &beneficiary, shares);
+
+            let existing = balance::get_shares(&env, &beneficiary);
+            balance::set_shares(&env, &beneficiary, existing + shares);
+            new_total_shares += shares;
+            new_total_deposited += amount;
+
+            // Issue #548: large batch legs lock their minted shares.
+            crate::vault_extensions_546_549::maybe_lock_deposit(&env, &beneficiary, amount, shares);
+
+            // Record interaction for inactivity decay
+            crate::inactivity_decay::record_interaction(&env, &beneficiary);
+
+            // Emit deposit event per beneficiary
+            env.events().publish(
+                (symbol_short!("deposit"), &beneficiary),
+                (amount, shares, env.ledger().sequence()),
+            );
+
+            i += 1;
+        }
+
+        balance::set_total_shares(&env, new_total_shares);
+        balance::set_total_deposited(&env, new_total_deposited);
+
+        // Emit batch event
+        env.events().publish(
+            (symbol_short!("bat_dep"), &caller),
+            (beneficiaries.len() as i128, total_amount, env.ledger().sequence()),
+        );
+
+        // Issue #510: TVL changed, re-derive the algorithmic reward rate.
+        crate::dynamic_reward_rate::sync(&env);
+
+        Ok(())
+    }
+
 }
+
+// Shared bodies for entrypoints that can be reached both by the admin and by a
+// delegated role holder (issue #513). Kept out of `#[contractimpl]` so they
+// are never exported as contract functions.
+impl VaultContract {
+    /// Pauses the pool on behalf of `actor`. Callers must authorize `actor`.
+    pub(crate) fn pause_by(
+        env: &Env,
+        actor: &Address,
+        reason: PauseReason,
+        message: soroban_sdk::String,
+    ) -> Result<(), VaultError> {
+        Self::require_not_stopped(env)?;
+
+        if message.len() > MAX_PAUSE_MESSAGE_LEN {
+            return Err(VaultError::DescriptionTooLong);
+        }
+
+        Self::set_paused(env, true);
+        let current_ledger = env.ledger().sequence();
+
+        let pause_info = PauseInfo {
+            reason,
+            message: message.clone(),
+            paused_at: current_ledger,
+        };
+        balance::set_pause_info(env, &pause_info);
+
+        events::paused_with_reason(env, actor, &reason, &message, current_ledger);
+        events::admin_action_pause(env, actor);
+        balance::increment_admin_action_count(env);
+        balance::set_last_updated_ledger(env, current_ledger);
+        Self::append_changelog(env, actor, String::from_str(env, "paused"), 0, 1);
+        Ok(())
+    }
+
+    // ── Issue #114: on-chain admin changelog ──────────────────────────────────
+
+    /// Read-only query for the rolling admin configuration changelog.
+    ///
+    /// Returns up to the last 10 `ChangelogEntry` records in chronological order
+    /// (oldest first). Entries are recorded whenever `set_reward_rate_bps`,
+    /// `pause`, `unpause`, or `transfer_admin` is called. No auth required.
+    pub fn get_changelog(env: Env) -> Vec<ChangelogEntry> {
+        balance::get_changelog(&env)
+    }
+
+    /// Append one entry to the rolling changelog, dropping the oldest when full.
+    fn append_changelog(
+        env: &Env,
+        changed_by: &Address,
+        change_type: String,
+        old_value: i128,
+        new_value: i128,
+    ) {
+        let mut log = balance::get_changelog(env);
+        if log.len() >= MAX_CHANGELOG_ENTRIES {
+            log.remove(0);
+        }
+        log.push_back(ChangelogEntry {
+            changed_by: changed_by.clone(),
+            change_type,
+            old_value,
+            new_value,
+            ledger: env.ledger().sequence(),
+        });
+        balance::set_changelog(env, &log);
+    }
+
+    // ── Issue #115: staker_count_at_rate ──────────────────────────────────────
+
+    /// Read-only query: number of stakers whose position was opened at or after
+    /// the most recent reward rate change.
+    ///
+    /// Counts positions where `staked_at_ledger >= last_rate_change_ledger`.
+    /// Returns the total staker count when the rate has never been changed
+    /// (every position was opened at the original rate). No auth required.
+    pub fn staker_count_at_rate(env: Env) -> u32 {
+        let last_rate_change = balance::get_last_rate_change_ledger(&env);
+        // Rate has never changed — every staker joined at the original rate.
+        if last_rate_change == 0 {
+            return balance::get_total_stakers(&env);
+        }
+        let all_stakers = balance::get_all_stakers(&env);
+        let mut count = 0u32;
+        let mut i = 0u32;
+        while i < all_stakers.len() {
+            let user = all_stakers.get(i).unwrap();
+            let staked_at: u32 = env
+                .storage()
+                .persistent()
+                .get(&DataKey::StakedAtLedger(user))
+                .unwrap_or(0);
+            if staked_at >= last_rate_change {
+                count += 1;
+            }
+            i += 1;
+        }
+        count
+    }
+
+    // ── Issue #116: withdraw_all_vested ───────────────────────────────────────
+
+    /// Admin: schedule a vesting entry for `user` that matures at `vested_at_ledger`.
+    ///
+    /// Creates a `VestingEntry` commitment paid from the reward pool when the user
+    /// calls `withdraw_all_vested`. Admin auth required.
+    pub fn schedule_vesting(
+        env: Env,
+        user: Address,
+        amount: i128,
+        vested_at_ledger: u32,
+    ) -> Result<(), VaultError> {
+        admin::require_admin(&env)?;
+        if amount <= 0 {
+            return Err(VaultError::ZeroAmount);
+        }
+        let mut entries = balance::get_vesting_entries(&env, &user);
+        entries.push_back(VestingEntry {
+            amount,
+            vested_at_ledger,
+        });
+        balance::set_vesting_entries(&env, &user, &entries);
+        Ok(())
+    }
+}
+
+// ── Extension modules with `#[contractimpl]` blocks ─────────────────────────
+//
+// soroban-sdk's macros generate the contract client (with private mock-auth
+// fields) and the testutils function-set registry inside THIS module. A
+// `#[contractimpl]` block anywhere else would reference those private items
+// from outside the module tree and fail to compile under
+// `cargo test --features testutils`. Rust privacy lets descendant modules
+// touch them, so every extension module that adds entrypoints to
+// `VaultContract` is declared here as a child. `lib.rs` re-exports them with
+// `pub use vault::...` so existing `crate::module` paths keep working.
+
+#[path = "activity_log.rs"]
+pub mod activity_log;
+#[path = "invariants.rs"]
+pub mod invariants;
+#[path = "pause_grace_period.rs"]
+pub mod pause_grace_period;
+#[path = "reward_rate_ceiling.rs"]
+pub mod reward_rate_ceiling;
+#[path = "runway_guard.rs"]
+pub mod runway_guard;
+#[path = "pool_insights.rs"]
+pub mod pool_insights;
+#[path = "admin_recovery.rs"]
+pub mod admin_recovery;
+#[path = "access_roles.rs"]
+pub mod access_roles;
+#[path = "dynamic_reward_rate.rs"]
+pub mod dynamic_reward_rate;
+#[path = "keeper_registry.rs"]
+pub mod keeper_registry;
+#[path = "scheduled_exit.rs"]
+pub mod scheduled_exit;
+#[path = "snapshot_airdrop.rs"]
+pub mod snapshot_airdrop;
+#[path = "external_price_oracle.rs"]
+pub mod external_price_oracle;
+#[path = "co_sponsor.rs"]
+pub mod co_sponsor;
+#[path = "vault_extensions_498_501.rs"]
+pub mod vault_extensions_498_501;
+#[path = "vault_extensions_502_505.rs"]
+pub mod vault_extensions_502_505;
+#[path = "vault_extensions_538_541.rs"]
+pub mod vault_extensions_538_541;
+#[path = "vault_extensions_542_545.rs"]
+pub mod vault_extensions_542_545;
+#[path = "vault_extensions_463_466.rs"]
+pub mod vault_extensions_463_466;
+#[path = "position_health_auto_recovery.rs"]
+pub mod position_health_auto_recovery;
+#[cfg(feature = "lockdrop")]
+#[path = "lockdrop_campaign.rs"]
+pub mod lockdrop_campaign;
+#[path = "proof_of_humanity_hook.rs"]
+pub mod proof_of_humanity_hook;
+#[cfg(feature = "governance")]
+#[path = "roadmap_voting.rs"]
+pub mod roadmap_voting;
+#[path = "staker_region_tag.rs"]
+pub mod staker_region_tag;
+#[cfg(any(feature = "referrals", feature = "mirroring"))]
+#[path = "staker_network_graph.rs"]
+pub mod staker_network_graph;
+#[path = "staker_favor_rounding.rs"]
+pub mod staker_favor_rounding;
+#[cfg(feature = "governance")]
+#[path = "daily_community_tip.rs"]
+pub mod daily_community_tip;
+#[path = "time_locked_admin_proposal.rs"]
+pub mod time_locked_admin_proposal;
+#[path = "meta_staking.rs"]
+pub mod meta_staking;
+#[path = "batch_vote.rs"]
+pub mod batch_vote;
+#[path = "daily_withdrawal_limit.rs"]
+pub mod daily_withdrawal_limit;
+#[cfg(feature = "mirroring")]
+#[path = "position_mirroring.rs"]
+pub mod position_mirroring;
+#[path = "withdraw_only_mode.rs"]
+pub mod withdraw_only_mode;
+#[path = "position_split_merge.rs"]
+pub mod position_split_merge;
+#[path = "beneficiary_inheritance.rs"]
+pub mod beneficiary_inheritance;
+#[path = "dust_cleanup.rs"]
+pub mod dust_cleanup;
+#[path = "fee_change_notice.rs"]
+pub mod fee_change_notice;
+#[path = "sub_pool_delegation.rs"]
+pub mod sub_pool_delegation;
+#[path = "sub_pool_rebalancing.rs"]
+pub mod sub_pool_rebalancing;
+#[path = "quadratic_vote.rs"]
+pub mod quadratic_vote;
+#[path = "benchmark_rate.rs"]
+pub mod benchmark_rate;
+#[path = "auto_claim_on_withdraw.rs"]
+pub mod auto_claim_on_withdraw;
+#[path = "pause_mask.rs"]
+pub mod pause_mask;
+#[path = "guardian_pause.rs"]
+pub mod guardian_pause;
+#[path = "guardian_veto.rs"]
+pub mod guardian_veto;
+#[path = "vote_change.rs"]
+pub mod vote_change;
+#[path = "proposal_cancel.rs"]
+pub mod proposal_cancel;
+#[path = "proposal_requirements.rs"]
+pub mod proposal_requirements;
+#[path = "proposal_state.rs"]
+pub mod proposal_state;
+#[path = "proposal_window.rs"]
+pub mod proposal_window;
+#[path = "proposal_limits.rs"]
+pub mod proposal_limits;
+#[path = "node_operator.rs"]
+pub mod node_operator;
+#[path = "operator_slash.rs"]
+pub mod operator_slash;
+#[path = "reward_projection.rs"]
+pub mod reward_projection;
+#[path = "reward_window.rs"]
+pub mod reward_window;
+#[path = "rewards_pause.rs"]
+pub mod rewards_pause;
+#[path = "claim_split.rs"]
+pub mod claim_split;
+#[path = "insolvency_mode.rs"]
+pub mod insolvency_mode;
+#[path = "recurring_deposit.rs"]
+pub mod recurring_deposit;

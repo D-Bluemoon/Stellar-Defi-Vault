@@ -1,0 +1,22 @@
+{
+  "name": "stellar-defi-vault-operator-tools",
+  "private": true,
+  "scripts": {
+    "watch-events": "tsx scripts/watch-events.ts",
+    "invariant-sweep": "tsx scripts/invariant-sweep.ts",
+    "soak-testnet": "tsx scripts/soak-testnet.ts",
+    "fee-bump-deposit": "tsx scripts/fee-bump-deposit.ts",
+    "vaultctl": "tsx scripts/vaultctl.ts",
+    "typecheck": "tsc --noEmit",
+    "export-history": "node --import tsx scripts/export-history.ts",
+    "test:rpc": "node --import tsx --test scripts/rpc.test.ts"
+  },
+  "dependencies": {
+    "@stellar/stellar-sdk": "14.3.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.10.2",
+    "tsx": "4.19.2",
+    "typescript": "5.7.3"
+  }
+}
