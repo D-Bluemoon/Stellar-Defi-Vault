@@ -4676,6 +4676,132 @@ fn test_get_proposal_returns_none_for_unknown_id() {
     assert_eq!(f.vault.get_proposal(&999), None);
 }
 
+#[test]
+fn test_arithmetic_error_from_redeeming_overflowing_shares() {
+    let f = VaultFixture::new();
+    f.vault.stake(&f.alice, &500_000);
+    let result = f.vault.try_preview_redeem(&i128::MAX);
+    assert_eq!(result, Err(Ok(VaultError::ArithmeticError)));
+}
+
+#[test]
+fn test_boost_schedule_rejects_too_many_tiers_and_invalid_ordering() {
+    let f = VaultFixture::new();
+    let too_many = boost_schedule(
+        &f.env,
+        &[
+            (1, 10_000),
+            (2, 10_100),
+            (3, 10_200),
+            (4, 10_300),
+            (5, 10_400),
+            (6, 10_500),
+        ],
+    );
+    assert_eq!(
+        f.vault.try_set_boost_schedule(&too_many),
+        Err(Ok(VaultError::TooManyBoostTiers))
+    );
+
+    let invalid = boost_schedule(&f.env, &[(1, 9_999)]);
+    assert_eq!(
+        f.vault.try_set_boost_schedule(&invalid),
+        Err(Ok(VaultError::InvalidBoostSchedule))
+    );
+}
+
+#[test]
+fn test_batch_position_query_rejects_more_than_twenty_users() {
+    let f = VaultFixture::new();
+    let mut users = Vec::new(&f.env);
+    for _ in 0..21 {
+        users.push_back(Address::generate(&f.env));
+    }
+    assert_eq!(
+        f.vault.try_batch_position_query(&users),
+        Err(Ok(VaultError::BatchTooLarge))
+    );
+}
+
+#[test]
+fn test_boost_campaign_errors_for_duplicate_start_and_missing_end() {
+    let f = VaultFixture::new();
+    assert_eq!(
+        f.vault.try_end_boost_campaign(),
+        Err(Ok(VaultError::NoCampaignActive))
+    );
+    f.vault.start_boost_campaign(&11_000, &100);
+    assert_eq!(
+        f.vault.try_start_boost_campaign(&12_000, &100),
+        Err(Ok(VaultError::CampaignAlreadyActive))
+    );
+}
+
+#[test]
+fn test_leaderboard_and_position_page_limits_are_enforced() {
+    let f = VaultFixture::new();
+    assert_eq!(
+        f.vault.try_set_leaderboard_size(&21),
+        Err(Ok(VaultError::LeaderboardSizeTooLarge))
+    );
+    assert_eq!(
+        f.vault.try_view_all_positions(&0, &21),
+        Err(Ok(VaultError::PageSizeTooLarge))
+    );
+}
+
+#[test]
+fn test_kyc_rejects_unapproved_stake() {
+    let f = VaultFixture::new();
+    f.vault.set_kyc_required(&true);
+    assert_eq!(
+        f.vault.try_stake(&f.alice, &100_000),
+        Err(Ok(VaultError::KycNotApproved))
+    );
+}
+
+#[test]
+fn test_epoch_mode_conflicts_with_continuous_rewards() {
+    let f = VaultFixture::new();
+    f.vault.set_reward_rate_bps(&1);
+    assert_eq!(
+        f.vault.try_set_epoch_mode(&f.admin, &100, &1_000),
+        Err(Ok(VaultError::EpochModeConflict))
+    );
+}
+
+#[test]
+fn test_yield_reward_notifications_validate_source_and_amount() {
+    let f = VaultFixture::new();
+    assert_eq!(
+        f.vault.try_notify_reward_added(&f.alice, &1),
+        Err(Ok(VaultError::NotYieldSource))
+    );
+
+    f.vault.add_yield_source(&f.alice);
+    assert_eq!(
+        f.vault.try_notify_reward_added(&f.alice, &0),
+        Err(Ok(VaultError::InvalidRewardAmount))
+    );
+}
+
+#[test]
+fn test_claim_rejects_full_vesting_queue() {
+    let f = VaultFixture::new();
+    setup_reward_pool(&f);
+    f.vault.set_vesting_period(&f.admin, &100);
+    for _ in 0..10 {
+        f.vault.schedule_vesting(&f.alice, &1, &100);
+    }
+    f.vault.stake(&f.alice, &1_000_000);
+    set_ledger(&f.env, STELLAR_LEDGERS_PER_YEAR);
+
+    assert_eq!(
+        f.vault.try_claim(&f.alice),
+        Err(Ok(VaultError::VestingQueueFull))
+    );
+}
+
 // ── Issue #206: rollback_last_rate_change ───────────────────────────────────
 //
 // NOTE: this whole crate currently fails to build on `main` due to several
@@ -7366,22 +7492,127 @@ fn test_revoke_vote_delegation_with_no_delegate_is_noop() {
 }
 
 #[test]
-fn test_self_delegation_is_noop() {
+fn test_self_delegation_is_rejected() {
     let f = VaultFixture::new();
     set_ledger(&f.env, 1);
     f.vault.stake(&f.alice, &300_000);
 
-    f.vault.delegate_vote_weight(&f.alice, &f.alice);
+    let result = f.vault.try_delegate_vote_weight(&f.alice, &f.alice);
+    assert_eq!(result, Err(Ok(VaultError::NotADelegate)));
     assert_eq!(f.vault.get_vote_delegate(&f.alice), None);
     assert_eq!(f.vault.get_delegated_vote_weight(&f.alice), 0);
 
-    // Self-delegation being a no-op means alice can still vote directly.
     let id = f
         .vault
         .create_proposal(&f.alice, &ProposableParam::RewardRate, &500_i128, &100_u32);
     f.vault.vote(&f.alice, &id, &true);
     let proposal = f.vault.get_proposal(&id).unwrap();
     assert_eq!(proposal.votes_for, 300_000);
+}
+
+#[test]
+fn test_vote_weight_cap_limits_whale_and_preserves_below_cap_weight() {
+    let f = VaultFixture::new();
+    set_ledger(&f.env, 1);
+    f.vault.set_max_vote_weight_bps(&f.admin, &3000);
+    f.vault.stake(&f.alice, &800_000);
+    f.vault.stake(&f.bob, &200_000);
+    let id = f
+        .vault
+        .create_proposal(&f.alice, &ProposableParam::RewardRate, &500_i128, &100_u32);
+
+    f.vault.vote(&f.alice, &id, &true);
+    assert_eq!(f.vault.get_proposal(&id).unwrap().votes_for, 300_000);
+
+    let below_cap_id =
+        f.vault
+            .create_proposal(&f.bob, &ProposableParam::RewardRate, &500_i128, &100_u32);
+    f.vault.vote(&f.bob, &below_cap_id, &true);
+    assert_eq!(
+        f.vault.get_proposal(&below_cap_id).unwrap().votes_for,
+        200_000
+    );
+
+    assert_eq!(
+        f.vault.try_set_max_vote_weight_bps(&f.admin, &10_001),
+        Err(Ok(VaultError::InvalidRate))
+    );
+}
+
+#[test]
+fn test_vote_weight_snapshot_and_zero_cap() {
+    let f = VaultFixture::new();
+    set_ledger(&f.env, 1);
+    f.vault.set_max_vote_weight_bps(&f.admin, &3000);
+    f.vault.stake(&f.alice, &800_000);
+    f.vault.stake(&f.bob, &200_000);
+    let capped_id = f
+        .vault
+        .create_proposal(&f.alice, &ProposableParam::RewardRate, &500_i128, &100_u32);
+
+    f.vault.stake(&f.bob, &100_000);
+    f.vault.vote(&f.alice, &capped_id, &true);
+    assert_eq!(f.vault.get_proposal(&capped_id).unwrap().votes_for, 300_000);
+
+    f.vault.set_max_vote_weight_bps(&f.admin, &0);
+    let uncapped_id = f
+        .vault
+        .create_proposal(&f.alice, &ProposableParam::RewardRate, &500_i128, &100_u32);
+    f.vault.vote(&f.alice, &uncapped_id, &true);
+    assert_eq!(f.vault.get_proposal(&uncapped_id).unwrap().votes_for, 800_000);
+}
+
+#[test]
+fn test_delegated_vote_weight_is_capped_and_snapshotted_per_proposal() {
+    let f = VaultFixture::new();
+    set_ledger(&f.env, 1);
+    f.vault.set_max_vote_weight_bps(&f.admin, &2500);
+    f.vault.stake(&f.alice, &300_000);
+    f.vault.stake(&f.bob, &700_000);
+    f.vault.delegate_vote_weight(&f.alice, &f.bob);
+    let id = f
+        .vault
+        .create_proposal(&f.bob, &ProposableParam::RewardRate, &500_i128, &100_u32);
+
+    f.vault.set_max_vote_weight_bps(&f.admin, &5000);
+    f.vault.revoke_vote_delegation(&f.alice);
+    f.vault.vote(&f.bob, &id, &true);
+
+    assert_eq!(f.vault.get_proposal(&id).unwrap().votes_for, 250_000);
+    assert_eq!(f.vault.get_max_vote_weight_bps(), 5000);
+}
+
+#[test]
+fn test_vote_delegation_is_one_hop_and_cycles_are_rejected() {
+    let f = VaultFixture::new();
+    let charlie = Address::generate(&f.env);
+    f.vault.stake(&f.alice, &300_000);
+    f.vault.stake(&f.bob, &700_000);
+
+    f.vault.delegate_vote_weight(&f.alice, &f.bob);
+    let onward = f.vault.try_delegate_vote_weight(&f.bob, &charlie);
+    assert_eq!(onward, Err(Ok(VaultError::NotADelegate)));
+
+    let cycle = f.vault.try_delegate_vote_weight(&f.bob, &f.alice);
+    assert_eq!(cycle, Err(Ok(VaultError::NotADelegate)));
+}
+
+#[test]
+fn test_undelegation_during_proposal_does_not_change_snapshotted_vote() {
+    let f = VaultFixture::new();
+    set_ledger(&f.env, 1);
+    f.vault.stake(&f.alice, &300_000);
+    f.vault.stake(&f.bob, &700_000);
+    f.vault.delegate_vote_weight(&f.alice, &f.bob);
+    let id = f
+        .vault
+        .create_proposal(&f.bob, &ProposableParam::RewardRate, &500_i128, &100_u32);
+
+    f.vault.revoke_vote_delegation(&f.alice);
+    let direct_vote = f.vault.try_vote(&f.alice, &id, &true);
+    assert_eq!(direct_vote, Err(Ok(VaultError::Unauthorized)));
+    f.vault.vote(&f.bob, &id, &true);
+    assert_eq!(f.vault.get_proposal(&id).unwrap().votes_for, 1_000_000);
 }
 
 #[test]

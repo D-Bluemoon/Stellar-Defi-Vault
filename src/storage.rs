@@ -538,8 +538,8 @@ pub enum ProposableParam {
 /// A governance proposal to change a pool parameter, created via
 /// `create_proposal` and resolved via `enact_proposal` (issue #216).
 ///
-/// Voting power is the staker's token amount at the time of the `vote` call,
-/// not adjusted retroactively if the staker's position changes afterward.
+/// Stake weights, delegations, and vote caps are snapshotted at proposal
+/// creation, so mid-proposal stake or delegation changes do not alter voting power.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub struct GovernanceProposal {

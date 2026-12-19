@@ -65,3 +65,25 @@ jobs:
           components: clippy
           targets: wasm32-unknown-unknown
       - run: cargo clippy --features testutils -- -D warnings
+
+  error-coverage:
+    name: VaultError Test Coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python scripts/check_vault_error_coverage.py
+
+  fuzz-regressions:
+    name: Fuzz Corpus Regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+      - name: Replay checked-in corpus
+        run: cargo fuzz run vote_delegation fuzz/corpus/vote_delegation -- -runs=1000 -max_total_time=10

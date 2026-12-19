@@ -26,7 +26,7 @@ pub mod validator_rewards; // validator node reward integration
 pub mod vesting_cliff; // issue #287 — reward vesting cliff
 
 pub use nft::StakeReceiptNFT;
-pub use vault::VaultContract;
+pub use vault::{VaultContract, VaultContractClient};
 
 #[cfg(test)]
 mod test;

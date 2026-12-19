@@ -1837,6 +1837,56 @@ pub fn set_delegated_vote_weight(env: &Env, delegate: &Address, weight: i128) {
     env.storage().persistent().set(&key, &weight);
 }
 
+pub fn get_max_vote_weight_bps(env: &Env) -> u32 {
+    env.storage()
+        .instance()
+        .get(&Symbol::new(env, "votemax"))
+        .unwrap_or(0)
+}
+
+pub fn set_max_vote_weight_bps(env: &Env, bps: u32) {
+    env.storage()
+        .instance()
+        .set(&Symbol::new(env, "votemax"), &bps);
+}
+
+pub fn set_proposal_vote_snapshot(env: &Env, proposal_id: u32, total_weight: i128, cap_bps: u32) {
+    env.storage().persistent().set(
+        &(Symbol::new(env, "govsnap"), proposal_id),
+        &(total_weight, cap_bps),
+    );
+}
+
+pub fn get_proposal_vote_snapshot(env: &Env, proposal_id: u32) -> Option<(i128, u32)> {
+    env.storage()
+        .persistent()
+        .get(&(Symbol::new(env, "govsnap"), proposal_id))
+}
+
+pub fn set_proposal_voter_weight(
+    env: &Env,
+    proposal_id: u32,
+    user: &Address,
+    weight: i128,
+    can_vote: bool,
+) {
+    env.storage().persistent().set(
+        &(Symbol::new(env, "govvote"), proposal_id, user.clone()),
+        &(weight, can_vote),
+    );
+}
+
+pub fn get_proposal_voter_weight(
+    env: &Env,
+    proposal_id: u32,
+    user: &Address,
+) -> (i128, bool) {
+    env.storage()
+        .persistent()
+        .get(&(Symbol::new(env, "govvote"), proposal_id, user.clone()))
+        .unwrap_or((0, false))
+}
+
 // ── Issue #257: auto-convert reward on claim ──────────────────────────────────
 
 pub fn get_auto_convert_config(env: &Env, user: &Address) -> Option<AutoConvertConfig> {

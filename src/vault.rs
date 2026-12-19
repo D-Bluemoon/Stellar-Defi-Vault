@@ -724,6 +724,26 @@ impl VaultContract {
         Ok(weight)
     }
 
+    /// Set the maximum percentage of a proposal's snapshotted voting weight
+    /// that one address may exercise. Zero disables the cap.
+    pub fn set_max_vote_weight_bps(
+        env: Env,
+        admin_addr: Address,
+        bps: u32,
+    ) -> Result<(), VaultError> {
+        admin::require_admin_as(&env, &admin_addr)?;
+        if bps > BOOST_BPS_BASE {
+            return Err(VaultError::InvalidRate);
+        }
+        balance::set_max_vote_weight_bps(&env, bps);
+        Ok(())
+    }
+
+    /// Read the configured per-address vote weight cap in basis points.
+    pub fn get_max_vote_weight_bps(env: Env) -> u32 {
+        balance::get_max_vote_weight_bps(&env)
+    }
+
     /// Query how many tokens a given share count is worth right now.
     pub fn preview_redeem(env: Env, shares: i128) -> Result<i128, VaultError> {
         let total_shares = balance::get_total_shares(&env);
@@ -8672,6 +8692,44 @@ impl VaultContract {
 
         let id = balance::get_next_proposal_id(&env);
         let ends_at = env.ledger().sequence().saturating_add(duration_ledgers);
+        let total_weight = balance::get_total_shares(&env);
+        let cap_bps = balance::get_max_vote_weight_bps(&env);
+        balance::set_proposal_vote_snapshot(&env, id, total_weight, cap_bps);
+
+        let stakers = balance::get_all_stakers(&env);
+        let mut index = 0;
+        while index < stakers.len() {
+            let staker = stakers.get(index).unwrap();
+            balance::set_proposal_voter_weight(
+                &env,
+                id,
+                &staker,
+                balance::get_shares(&env, &staker),
+                balance::get_vote_delegate(&env, &staker).is_none(),
+            );
+            index += 1;
+        }
+
+        index = 0;
+        while index < stakers.len() {
+            let staker = stakers.get(index).unwrap();
+            if let Some(delegate) = balance::get_vote_delegate(&env, &staker) {
+                let (delegate_weight, _) =
+                    balance::get_proposal_voter_weight(&env, id, &delegate);
+                let delegated_weight = delegate_weight
+                    .checked_add(balance::get_shares(&env, &staker))
+                    .ok_or(VaultError::ArithmeticError)?;
+                balance::set_proposal_voter_weight(
+                    &env,
+                    id,
+                    &delegate,
+                    delegated_weight,
+                    balance::get_vote_delegate(&env, &delegate).is_none(),
+                );
+            }
+            index += 1;
+        }
+
         let proposal = GovernanceProposal {
             id,
             parameter,
@@ -8688,18 +8746,14 @@ impl VaultContract {
         Ok(id)
     }
 
-    /// Vote on an open proposal, weighted by the caller's staked token amount
-    /// at the time of the call, plus any weight delegated to the caller via
-    /// `delegate_vote_weight()` (issue #256). Voting power is not adjusted
-    /// retroactively if the caller stakes more (or less) after voting.
+    /// Vote on an open proposal using the caller's weight snapshot from
+    /// proposal creation, including one-hop delegated weight and the per-address cap.
     ///
     /// Reverts with `PositionNotFound` if the proposal does not exist or the
-    /// caller has no active position, `TooManyStakers` if the caller already
+    /// caller has no snapshotted vote weight, `TooManyStakers` if the caller already
     /// voted on this proposal, `BatchKycTooLarge` if voting has ended or the
-    /// proposal was already enacted, or `Unauthorized` (reused — the caller
-    /// has routed their vote weight to a delegate via `delegate_vote_weight`
-    /// and so cannot also vote directly) if the caller currently has a
-    /// delegate set.
+    /// proposal was already enacted, or `Unauthorized` (reused — the caller's
+    /// proposal-snapshot weight was delegated to another address).
     pub fn vote(
         env: Env,
         user: Address,
@@ -8710,13 +8764,12 @@ impl VaultContract {
         let mut proposal =
             balance::get_proposal(&env, proposal_id).ok_or(VaultError::PositionNotFound)?;
 
-        if balance::get_vote_delegate(&env, &user).is_some() {
-            return Err(VaultError::Unauthorized);
-        }
-
-        let shares = balance::get_shares(&env, &user);
-        if shares == 0 {
+        let (raw_weight, can_vote) = balance::get_proposal_voter_weight(&env, proposal_id, &user);
+        if raw_weight == 0 {
             return Err(VaultError::PositionNotFound);
+        }
+        if !can_vote {
+            return Err(VaultError::Unauthorized);
         }
         if balance::has_voted(&env, proposal_id, &user) {
             return Err(VaultError::TooManyStakers);
@@ -8725,14 +8778,17 @@ impl VaultContract {
             return Err(VaultError::BatchKycTooLarge);
         }
 
-        let total_shares = balance::get_total_shares(&env);
-        let total_deposited = balance::get_total_deposited(&env);
-        let own_weight = balance::shares_to_amount(total_shares, total_deposited, shares)
-            .ok_or(VaultError::ArithmeticError)?;
-        let delegated_weight = balance::get_delegated_vote_weight(&env, &user);
-        let weight = own_weight
-            .checked_add(delegated_weight)
-            .ok_or(VaultError::ArithmeticError)?;
+        let (total_weight, cap_bps) = balance::get_proposal_vote_snapshot(&env, proposal_id)
+            .ok_or(VaultError::PositionNotFound)?;
+        let weight = if cap_bps == 0 {
+            raw_weight
+        } else {
+            let cap = total_weight
+                .checked_mul(i128::from(cap_bps))
+                .ok_or(VaultError::ArithmeticError)?
+                / i128::from(BOOST_BPS_BASE);
+            raw_weight.min(cap)
+        };
 
         if support {
             proposal.votes_for = proposal
@@ -8840,20 +8896,10 @@ impl VaultContract {
 
     // ── Issue #256: governance vote weight delegation ──────────────────────────
 
-    /// Delegate `user`'s governance vote weight to `delegate`. Once
-    /// delegated, `delegate`'s own `vote()` calls count `user`'s live weight
-    /// (staked amount at the time each vote is cast) in addition to their
-    /// own, and `user` can no longer call `vote()` directly (reverts
-    /// `Unauthorized`) until they revoke.
-    ///
-    /// Self-delegation (`delegate == user`) is a no-op, equivalent to no
-    /// delegation. Re-delegating to a new address first removes the prior
-    /// delegation's contribution to that delegate's combined weight.
-    ///
-    /// One hop only: reverts `NotADelegate` (reused — closest existing error
-    /// for "this address isn't a valid delegation target") if `delegate` has
-    /// themselves delegated their vote weight elsewhere. Reverts
-    /// `PositionNotFound` if `user` has no active stake.
+    /// Delegate `user`'s governance vote weight to `delegate`. Delegation is
+    /// one hop only: a delegate who has received weight cannot delegate their
+    /// own weight onward. Self-delegation and cycles revert with `NotADelegate`.
+    /// Re-delegating removes the prior delegate's contribution.
     pub fn delegate_vote_weight(
         env: Env,
         user: Address,
@@ -8862,7 +8908,10 @@ impl VaultContract {
         user.require_auth();
 
         if delegate == user {
-            return Ok(());
+            return Err(VaultError::NotADelegate);
+        }
+        if balance::get_delegated_vote_weight(&env, &user) > 0 {
+            return Err(VaultError::NotADelegate);
         }
         if balance::get_vote_delegate(&env, &delegate).is_some() {
             return Err(VaultError::NotADelegate);

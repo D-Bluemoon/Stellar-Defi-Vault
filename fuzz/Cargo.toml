@@ -1,0 +1,22 @@
+[package]
+name = "stellar-defi-vault-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+soroban-sdk = { version = "=21.4.0", features = ["testutils"] }
+stellar-defi-vault = { path = "..", features = ["testutils"] }
+
+[[bin]]
+name = "vote_delegation"
+path = "fuzz_targets/vote_delegation.rs"
+test = false
+doc = false
+
+[workspace]
+members = ["."]

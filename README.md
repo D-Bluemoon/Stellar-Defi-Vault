@@ -119,6 +119,7 @@ To deploy the staking vault to Stellar Testnet and initialize it:
 | `current_vote_weight(user)` | — | Current governance vote weight |
 | `vote_weight_at(user, ledger)` | — | Historical governance vote weight |
 | `total_vote_weight()` | — | Pool-wide governance vote weight |
+| `set_max_vote_weight_bps(admin, bps)` | admin | Cap one address at a share of proposal-snapshot voting weight; `0` disables |
 | `preview_redeem(shares)` | — | Preview token return |
 | `vault_state()` | — | Query pool totals |
 | `set_min_stake(amount)` | admin | Configure minimum stake; `0` disables it |
@@ -133,6 +134,13 @@ To deploy the staking vault to Stellar Testnet and initialize it:
 | `unpause()` | admin | Resume operations |
 | `add_yield(admin_addr, amount)` | admin | Inject yield; raises share price |
 | `transfer_admin(new_admin)` | admin | Rotate admin key |
+
+Governance proposals snapshot stake weights, vote delegations, total voting
+weight, and the configured per-address cap when created. Vote delegation is
+one hop: a recipient cannot delegate onward, and self-delegation/cycles are
+rejected. The per-address cap limits a single address, not a coordinated actor
+splitting voting power across multiple wallets; it does not provide Sybil
+resistance. No quadratic weighting is applied.
 
 ## Using the CLI Helper
 
