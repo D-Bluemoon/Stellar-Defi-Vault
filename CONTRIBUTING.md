@@ -163,3 +163,13 @@ Run `python3 -B scripts/test_issue_checks.py` to test the checks.
 ## Declaring Issue & PR Dependencies
 
 If an issue or PR depends on another issue or PR being merged first, include `Depends on #N` in the body. CI will automatically add the `blocked` label until all declared dependencies are closed (maintainers can override with `dependency-waived`).
+
+## Public API coverage gate (#1054)
+
+Every public contract function must be called by at least one test through the
+generated client (`client.fn_name(...)` or `try_fn_name`). CI runs
+`python3 scripts/check_api_coverage.py` (also `make api-coverage`) and fails
+listing untested functions.
+
+Temporary exceptions go in `.github/api-coverage-allowlist.txt` as
+`function | owner | YYYY-MM-DD`; entries fail CI after their date.

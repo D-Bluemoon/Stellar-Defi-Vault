@@ -1,4 +1,4 @@
-.PHONY: build test docs coverage coverage-lcov scout scout-sarif mutants deploy-testnet stake claim wasm-release fuzz-check fuzz-build fuzz interface-spec interface-spec-check event-snapshots event-snapshots-check
+.PHONY: api-coverage build test docs coverage coverage-lcov scout scout-sarif mutants deploy-testnet stake claim wasm-release fuzz-check fuzz-build fuzz interface-spec interface-spec-check event-snapshots event-snapshots-check
 
 build:
 	cargo build --target wasm32-unknown-unknown --release
@@ -93,3 +93,7 @@ fuzz:
 		echo "fuzzing $$t"; \
 		cargo +nightly fuzz run $$t -- -max_total_time=$${FUZZ_TIME:-60}; \
 	done
+
+# Public API coverage gate (issue #1054). See CONTRIBUTING.md.
+api-coverage:
+	python3 scripts/check_api_coverage.py
