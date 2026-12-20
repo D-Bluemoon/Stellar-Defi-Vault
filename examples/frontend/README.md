@@ -16,3 +16,23 @@ relayer receives the signed XDR. See [Fee-bump sponsorship](../../docs/SPONSORSH
 The production build and wallet API integration were checked locally. Live
 wallet connections and deposit approvals require browser wallets and remain
 untested.
+
+## End-to-end tests
+
+The Playwright suite lives in `e2e/`. It starts the dev server itself:
+
+```bash
+npm ci
+cd e2e
+npm install
+npx playwright install chromium
+npx playwright test
+```
+
+The `Frontend E2E` workflow runs it on changes under `examples/frontend` and
+nightly. A failed run uploads the traces and screenshots as the
+`playwright-failure` artifact.
+
+The current tests cover the page before a wallet is connected. The flows that
+need a wallet (connect, deposit, rejected signature, wrong network) need a
+scripted wallet provider and are not covered yet.
