@@ -41,3 +41,8 @@ Stellar Asset Contract (SAC) tokens represent classic Stellar assets bridged int
 | `BalanceCheckpoints` | Stake/unstake/transfer actions | Capped checkpoint history / pruning | Bounded per-user checkpoint ring |
 | `ShareAllowance` | `approve` / `increase_allowance` | Temporary storage with explicit `expiration_ledger` | Auto-expires at `expiration_ledger`; zero persistent bloat |
 | `ValidatorDelegation` | `delegate` | Single active delegate per staker | Overwrites existing key; O(1) storage per user |
+
+## Transaction ordering (MEV)
+
+Front-running, sandwich and snapshot-gaming risks are analysed in
+[`docs/MEV.md`](./MEV.md).
