@@ -123,6 +123,21 @@ If you accidentally stage snapshot files, remove them with:
 git rm -r --cached test_snapshots/
 ```
 
+## Ledger snapshots
+
+`tests/ledger_snapshot.rs` replays checks against a snapshot of the deployed
+contract in `tests/snapshots/ledger/`. This is separate from the gitignored
+`test_snapshots/` folder above. To refresh it:
+
+```bash
+CONTRACT_ID=C... NETWORK=testnet ./scripts/export-ledger-snapshot.sh
+cargo test --test ledger_snapshot
+```
+
+The script needs the Stellar CLI and refuses a snapshot over 5 MiB. Commit
+`vault.json` and `contract_id.txt` together, and say which ledger you took it
+at in the PR. Without a snapshot the tests skip.
+
 ## PR Checklist
 
 Opening a pull request pre-fills
