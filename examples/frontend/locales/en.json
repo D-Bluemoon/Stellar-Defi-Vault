@@ -1,0 +1,22 @@
+{
+  "title": "Stellar DeFi Vault Deposit",
+  "heading": "Stellar DeFi Vault: Deposit",
+  "wallet.connect": "Connect wallet",
+  "wallet.change": "Change wallet",
+  "field.contract": "Contract ID",
+  "field.amount": "Amount (token base units)",
+  "sponsor.toggle": "Sponsor fees via Fee-Bump Relayer (0 XLM required)",
+  "sponsor.url": "Sponsor Relayer URL",
+  "deposit": "Deposit",
+  "error.walletNetwork": "Switch your wallet to the configured Stellar network and try again.",
+  "error.walletConnect": "Wallet connection was canceled or unavailable.",
+  "error.network": "Configure a supported Stellar network and its RPC URL.",
+  "error.input": "Enter a valid vault contract ID and a positive amount in token base units.",
+  "status.preparing": "Preparing deposit…",
+  "status.approve": "Approve the deposit in your wallet.",
+  "error.declined": "Signature was declined or unavailable. Check the wallet and try again.",
+  "error.mismatch": "The wallet returned a signature for a different account, transaction, or network.",
+  "status.submitting": "Submitting deposit…",
+  "status.submitted": "Submitted transaction {hash}",
+  "error.deposit": "Deposit failed. Check the wallet and try again."
+}

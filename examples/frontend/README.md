@@ -36,3 +36,11 @@ nightly. A failed run uploads the traces and screenshots as the
 The current tests cover the page before a wallet is connected. The flows that
 need a wallet (connect, deposit, rejected signature, wrong network) need a
 scripted wallet provider and are not covered yet.
+
+## Accessibility and translations
+
+The page is checked with axe-core in the e2e suite. See
+[docs/FRONTEND_ACCESSIBILITY.md](../../docs/FRONTEND_ACCESSIBILITY.md) for the
+manual keyboard and screen reader pass. Strings live in `locales/`, with English
+and Spanish shipped. See [docs/FRONTEND_I18N.md](../../docs/FRONTEND_I18N.md)
+for how to add a language.
