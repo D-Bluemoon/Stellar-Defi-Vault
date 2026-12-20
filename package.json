@@ -7,9 +7,14 @@
     "soak-testnet": "tsx scripts/soak-testnet.ts",
     "fee-bump-deposit": "tsx scripts/fee-bump-deposit.ts",
     "vaultctl": "tsx scripts/vaultctl.ts",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p packages/sdk/tsconfig.test.json --noEmit",
     "export-history": "node --import tsx scripts/export-history.ts",
-    "test:rpc": "node --import tsx --test scripts/rpc.test.ts"
+    "test:rpc": "node --import tsx --test scripts/rpc.test.ts",
+    "lint": "eslint \"scripts/**/*.ts\" \"packages/sdk/src/amount.ts\" \"packages/sdk/src/errors.ts\" \"packages/sdk/tests/**/*.ts\" \"examples/keeper/**/*.ts\" eslint.config.mjs vitest.config.ts",
+    "format": "prettier --write \"packages/sdk/src/amount.ts\" \"packages/sdk/src/errors.ts\" \"packages/sdk/tests/**/*.ts\" scripts/time.ts scripts/parity.spec.ts scripts/tx-flows.spec.ts eslint.config.mjs vitest.config.ts",
+    "format:check": "prettier --check \"packages/sdk/src/amount.ts\" \"packages/sdk/src/errors.ts\" \"packages/sdk/tests/**/*.ts\" scripts/time.ts scripts/parity.spec.ts scripts/tx-flows.spec.ts eslint.config.mjs vitest.config.ts",
+    "test:vitest": "vitest run",
+    "test": "vitest run && npm run test:rpc && node --import tsx --test scripts/export-history.test.ts"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "14.3.0"
@@ -17,6 +22,14 @@
   "devDependencies": {
     "@types/node": "22.10.2",
     "tsx": "4.19.2",
-    "typescript": "5.7.3"
+    "typescript": "5.7.3",
+    "@eslint/js": "^9.22.0",
+    "eslint": "^9.22.0",
+    "eslint-config-prettier": "^10.1.1",
+    "eslint-plugin-security": "^3.0.1",
+    "globals": "^16.0.0",
+    "prettier": "^3.5.3",
+    "typescript-eslint": "^8.26.1",
+    "vitest": "^3.0.9"
   }
 }
