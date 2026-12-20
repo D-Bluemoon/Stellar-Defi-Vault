@@ -179,6 +179,10 @@ impl VaultContract {
     /// Deposit tokens into the vault with an optional reference memo (issue #541).
     /// The memo is capped at 64 bytes and included in the emitted `deposit_completed`
     /// event without being stored in persistent state.
+    ///
+    /// # Privacy
+    /// `memo` is broadcast publicly and permanently in ledger events; never pass
+    /// personal data (names, emails, or account IDs) — see `docs/DATA_POLICY.md`.
     pub fn deposit_with_memo(
         env: Env,
         depositor: Address,

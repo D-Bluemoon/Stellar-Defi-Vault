@@ -100,6 +100,10 @@ impl VaultContract {
     /// Issue #458: Submit a nomination for the daily featured tip. Content
     /// `content` is capped at `MAX_TIP_CONTENT_LEN` bytes, and each staker may
     /// submit at most one tip per day. Returns the new tip's id.
+    ///
+    /// # Privacy
+    /// `content` is stored publicly and permanently on-chain; never include PII
+    /// or personal contact info (see `docs/DATA_POLICY.md`).
     pub fn submit_daily_tip(
         env: Env,
         user: Address,

@@ -54,6 +54,10 @@ fn set_comments(env: &Env, proposal_id: u32, comments: &Vec<ProposalComment>) {
 impl VaultContract {
     /// Post a stake-weighted comment on a governance proposal's discussion
     /// thread (issue #375). `author` must sign; the proposal must exist.
+    ///
+    /// # Privacy
+    /// `text` is stored publicly and permanently on-chain; never include PII or
+    /// secrets (see `docs/DATA_POLICY.md`).
     pub fn post_proposal_comment(
         env: Env,
         proposal_id: u32,

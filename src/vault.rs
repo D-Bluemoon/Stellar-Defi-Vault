@@ -2083,6 +2083,11 @@ impl VaultContract {
     /// #274). Requires an active position (nonzero shares) ΓÇö use
     /// `stake()`/`stake_and_claim()` first. Max `MAX_BIO_LEN` (160) bytes;
     /// overwrites any previous bio wholesale.
+    ///
+    /// # Privacy
+    /// `bio` is public and permanent in ledger history (even after
+    /// `clear_staker_bio`); never enter PII or personal contact details
+    /// (see `docs/DATA_POLICY.md`).
     pub fn set_staker_bio(env: Env, user: Address, bio: String) -> Result<(), VaultFeatureError> {
         user.require_auth();
 
@@ -2504,6 +2509,10 @@ impl VaultContract {
     ///
     /// `reason` categorizes the pause; `message` is a human-readable explanation
     /// limited to `MAX_PAUSE_MESSAGE_LEN` bytes (`DescriptionTooLong` otherwise).
+    ///
+    /// # Privacy
+    /// `message` is stored on-chain and emitted publicly; never include PII
+    /// or private contact details (see `docs/DATA_POLICY.md`).
     pub fn pause(
         env: Env,
         reason: PauseReason,
@@ -2586,6 +2595,10 @@ impl VaultContract {
     /// pause takes effect immediately but is eligible to lift on the very
     /// next call. A manual `unpause()` before `target_ledger` clears the
     /// schedule and ends the pause immediately, same as any other pause.
+    ///
+    /// # Privacy
+    /// `message` is stored on-chain and emitted publicly; never include PII
+    /// or private contact details (see `docs/DATA_POLICY.md`).
     pub fn pause_until(
         env: Env,
         target_ledger: u32,
@@ -2929,6 +2942,10 @@ impl VaultContract {
 
     /// Explicit/admin entrypoint to log a reward token movement.
     /// `triggered_by` is limited to 128 bytes; excess returns `DescriptionTooLong`.
+    ///
+    /// # Privacy
+    /// `triggered_by` is stored publicly on-chain; use neutral operation
+    /// identifiers only and never PII (see `docs/DATA_POLICY.md`).
     pub fn log_reward_movement(
         env: Env,
         movement_type: crate::reward_token_audit_trail::MovementType,
@@ -3276,6 +3293,10 @@ impl VaultContract {
 
     /// `purpose` is limited to `MAX_SPENDING_PURPOSE_LEN` bytes
     /// (`DescriptionTooLong` otherwise).
+    ///
+    /// # Privacy
+    /// `purpose` is stored publicly and permanently on-chain; never include
+    /// PII, personal emails, or KYC details (see `docs/DATA_POLICY.md`).
     pub fn propose_spending(
         env: Env,
         user: Address,
@@ -3357,6 +3378,10 @@ impl VaultContract {
     /// Reverts with `DescriptionTooLong` if `url` exceeds 200 characters (the
     /// error enum is at the XDR-enforced 50-case cap, so this reuses the
     /// existing "value too long" variant rather than adding a new one).
+    ///
+    /// # Privacy
+    /// `url` is stored on-chain and emitted publicly; never embed secret
+    /// webhook tokens, API keys, or personal contact URIs (`docs/DATA_POLICY.md`).
     pub fn set_webhook_url(env: Env, admin: Address, url: String) -> Result<(), VaultError> {
         admin::require_admin_as(&env, &admin)?;
         if url.len() > Self::MAX_WEBHOOK_URL_LENGTH {
@@ -6010,6 +6035,10 @@ impl VaultContract {
     /// limited to `MAX_SEASON_NAME_LEN` bytes. Reverts with `InvalidSeasonConfig`
     /// if the name or time/rate configuration is invalid, and `SeasonOverlap`
     /// if the range overlaps any existing season.
+    ///
+    /// # Privacy
+    /// `name` is stored and emitted publicly; use non-PII campaign labels
+    /// only (see `docs/DATA_POLICY.md`).
     pub fn add_season(
         env: Env,
         admin: Address,
@@ -9389,6 +9418,10 @@ impl VaultContract {
     /// characters — reverts with `DescriptionTooLong` if exceeded.
     ///
     /// Emits a `description_updated` event on every change.
+    ///
+    /// # Privacy
+    /// `description` is public and permanent on-chain; never include PII or
+    /// private contact endpoints (see `docs/DATA_POLICY.md`).
     pub fn set_pool_description(
         env: Env,
         admin: Address,
@@ -11365,6 +11398,10 @@ impl VaultContract {
     /// to `MAX_MILESTONE_NAME_LEN` bytes (excess returns `InvalidMultisigConfig`).
     ///
     /// Reverts with `TooManyMilestones` if the cap is already reached.
+    ///
+    /// # Privacy
+    /// `name` is stored and emitted publicly; never include PII
+    /// (see `docs/DATA_POLICY.md`).
     pub fn add_milestone(
         env: Env,
         admin: Address,
@@ -11476,6 +11513,10 @@ impl VaultContract {
     /// `UnsupportedInputToken`).
     ///
     /// Reverts with `ZeroAmount` if `trigger_price` is not positive.
+    ///
+    /// # Privacy
+    /// `asset_id` is stored and emitted publicly; pass only a public asset
+    /// ticker/code and never PII (see `docs/DATA_POLICY.md`).
     pub fn set_price_condition(
         env: Env,
         user: Address,

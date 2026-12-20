@@ -113,3 +113,12 @@ early-exit penalty may apply unless a waiver is active.
 All formulas, worked examples, caps, and constants are in
 [`docs/ECONOMICS.md`](./ECONOMICS.md). Terms are defined in
 [`docs/GLOSSARY.md`](./GLOSSARY.md).
+
+
+## How do I verify the contract and pool activity on a block explorer?
+
+Use [`docs/VERIFY.md`](./VERIFY.md) for step-by-step instructions on finding the
+contract on Stellar Expert and Stellar Lab, reading events (`deposit`,
+`withdraw`, `rate_chg`, `upg_exec`, `params_updated`), verifying the deployed
+Wasm SHA-256 hash against the reproducible build, and checking admin/config
+values with the Stellar CLI or `scripts/verify-deployment.ts`.
