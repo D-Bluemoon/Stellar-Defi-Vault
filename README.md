@@ -406,6 +406,24 @@ Run `npx tsx scripts/runway-sim.ts --help` for the full option list. The
 output above is from an actual run of the script, not fabricated — try the
 same command to reproduce it.
 
+## Agent-Based Economic Simulation
+
+[`sim/`](./sim/README.md) provides a seeded agent-based economic simulation harness using the contract's exact integer math constants (`BPS_DENOMINATOR`, `LEDGERS_PER_DAY`, `STELLAR_LEDGERS_PER_YEAR`, `ACCUMULATOR_SCALE`, `MAX_UNSTAKE_FEE_BPS`). It simulates passive stakers, yield chasers, whales exiting, and reward-timing attackers, reporting reward pool runway, share price path, concentration (Top-1, Top-3, HHI, Gini), and attacker PnL.
+
+Run the three built-in example scenarios (seeded for reproducibility):
+
+```bash
+python3 -m sim --scenario healthy-baseline --seed 42
+python3 -m sim --scenario mercenary-runway-drain --seed 42
+python3 -m sim --scenario jit-attacker-zero-fee --seed 42
+```
+
+- **`healthy-baseline`**: 8% APR, 1% unstake fee, funded reward pool — remains solvent with `-21,461.44` token attacker PnL (`STABLE`).
+- **`mercenary-runway-drain`**: 35% APR, underfunded pool (`12,000` tokens), mercenary yield chasers & whale exit — exhausts reward pool at step 9 with `74.4%` peak Top-1 concentration.
+- **`jit-attacker-zero-fee`**: 0% unstake fee around lump-sum `add_yield` injections — allows JIT attackers to extract `+48,675.96` tokens (`+0.49%` ROI).
+
+See [`sim/README.md`](./sim/README.md) for full details and test commands (`python3 -m unittest discover -s sim -v`).
+
 ## Seeding Demo Accounts
 
 [`scripts/seed-testnet.sh`](./scripts/seed-testnet.sh) creates and
