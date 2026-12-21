@@ -1,0 +1,13 @@
+[network]
+name = "{{network}}"
+{% if network == "testnet" -%}
+rpc_url = "https://soroban-testnet.stellar.org"
+network_passphrase = "Test SDF Network ; September 2015"
+{% else -%}
+rpc_url = "https://soroban-rpc.mainnet.stellar.gateway.fm"
+network_passphrase = "Public Global Stellar Network ; September 2015"
+{% endif %}
+
+[contract]
+pool_name = "{{pool_name}}"
+token_address = "{{token}}"

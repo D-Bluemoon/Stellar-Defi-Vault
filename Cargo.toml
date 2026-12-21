@@ -1,4 +1,9 @@
 [workspace]
+members = [
+    ".",
+    "packages/vault-client",
+    "examples/consumer-contract",
+]
 
 [package]
 name = "stellar-defi-vault"
