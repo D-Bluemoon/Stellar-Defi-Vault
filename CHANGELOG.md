@@ -46,6 +46,16 @@ Format for an entry:
 
 ## Unreleased
 
+### Admin power expiries and governance guardrails
+- **What:** added expiring admin-power schedules, deployment bounds that only
+  tighten, governance-driven guardian rotation, and guardian resignation.
+- **Why:** provide a public decentralization timetable and hard limits on
+  economic parameter changes.
+- **Breaking:** the Soroban constructor now requires a `Bounds` value; clients
+  using constructor deployment must supply it. The canonical `VaultTrait`
+  also exposes the new control/query methods.
+- **PR:** closes #1083, #1039, #1084, and #1085.
+
 ### Optional Wasm module profiles and scenario coverage
 - **What:** added Cargo feature profiles for governance, referrals, mirroring,
   strategies, and lockdrop; added a minimal build profile, feature-matrix CI

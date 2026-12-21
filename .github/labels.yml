@@ -40,3 +40,21 @@
 - name: github_actions
   color: "000000"
   description: Pull requests that update GitHub Actions code
+- name: size/xs
+  color: "3cbf00"
+  description: PR changes < 10 non-generated lines
+- name: size/s
+  color: "5cb85c"
+  description: PR changes 10-49 non-generated lines
+- name: size/m
+  color: "f0ad4e"
+  description: PR changes 50-249 non-generated lines
+- name: size/l
+  color: "e67e22"
+  description: PR changes 250-499 non-generated lines
+- name: size/xl
+  color: "d9534f"
+  description: PR changes 500+ non-generated lines; consider splitting
+- name: needs-second-reviewer
+  color: "b60205"
+  description: Contract-logic diff >= 100 lines; requires 2 approving reviews

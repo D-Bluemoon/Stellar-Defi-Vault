@@ -1,0 +1,80 @@
+type Query {
+  positions(user: String, first: Int = 50, after: String): PositionConnection!
+  events(user: String!, first: Int = 50, after: String): EventConnection!
+  claims(user: String!, first: Int = 50, after: String): ClaimConnection!
+  poolStats(first: Int = 50, after: String): PoolStatConnection!
+}
+
+type Position {
+  user: String!
+  shares: String!
+  amount: String!
+  updatedLedger: Int!
+}
+
+type Event {
+  id: ID!
+  user: String!
+  type: String!
+  ledger: Int!
+  data: String!
+}
+
+type Claim {
+  id: ID!
+  user: String!
+  amount: String!
+  ledger: Int!
+}
+
+type PoolStat {
+  ledger: Int!
+  totalStaked: String!
+  totalShares: String!
+  rewardBalance: String!
+}
+
+type PositionEdge {
+  cursor: String!
+  node: Position!
+}
+
+type EventEdge {
+  cursor: String!
+  node: Event!
+}
+
+type ClaimEdge {
+  cursor: String!
+  node: Claim!
+}
+
+type PoolStatEdge {
+  cursor: String!
+  node: PoolStat!
+}
+
+type PageInfo {
+  endCursor: String
+  hasNextPage: Boolean!
+}
+
+type PositionConnection {
+  edges: [PositionEdge!]!
+  pageInfo: PageInfo!
+}
+
+type EventConnection {
+  edges: [EventEdge!]!
+  pageInfo: PageInfo!
+}
+
+type ClaimConnection {
+  edges: [ClaimEdge!]!
+  pageInfo: PageInfo!
+}
+
+type PoolStatConnection {
+  edges: [PoolStatEdge!]!
+  pageInfo: PageInfo!
+}

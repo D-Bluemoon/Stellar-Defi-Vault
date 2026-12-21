@@ -58,8 +58,14 @@ pub mod balance_checkpoints; // issues #709, #710 â€” balance checkpoints a
 pub mod cross_pool_identity; // issue #470 â€” cross-pool identity
 pub mod daily_community_tip; // issue #458 â€” daily stake-weighted featured tip vote
 pub mod governance_params; // issue #712 â€” governance quorum and pass threshold
+pub mod governance_bounds;
+pub mod progressive_decentralization; // issue #712 â€” governance quorum and pass threshold
 pub mod lockdrop_campaign; // issue #460 â€” lockdrop campaign
 pub mod address_blocklist; // admin blocklist for compromised or sanctioned accounts
+pub mod sep40_oracle; // issue #1049 — SEP-40 oracle consumer adapter
+pub mod grant_lock; // issue #1048 — grants with a mandatory lock
+pub mod drip_withdrawal; // issue #1047 — streaming drip withdrawals
+pub mod auto_renew; // issue #1046 — auto-renewing locks
 pub mod withdrawal_allowlist; // user-defined withdrawal destination allowlist
 pub mod feature_flags; // feature-flag registry for optional modules
 pub mod rage_quit; // fee-free exit window during notice periods
@@ -68,7 +74,15 @@ pub mod upgrade_queue; // upgrader role + delayed, cancellable Wasm upgrades
 pub mod min_claim_amount; // minimum claim amount
 pub mod versioned; // versioned enum wrappers for persisted structs
 pub mod reward_rate_pipeline; // issue #1028 — ordered reward rate pipeline
+pub mod position_top_up; // issue #1045 — top up a locked position
+pub mod pool_outflow_cap; // issue #1042 — pool-wide rolling outflow cap
+pub mod price_twap; // issue #1041 — cumulative share-price oracle
+pub mod reserve_attestation; // issue #1040 — on-chain reserve attestations
 pub mod fee_engine; // issue #1029 — ordered fee engine
+pub mod fee_exemption; // issue #1053 — fee exemption list
+pub mod guardian_limits; // issue #1052 — guardian rate limiting
+pub mod user_pnl; // issue #1051 — per-user P&L tracking
+pub mod personal_withdrawal_delay; // issue #1050 — personal withdrawal delay
 pub mod guard_pipeline; // issue #1030 — ordered pre-action guard pipeline
 pub mod pool_metadata; // on-chain pool name/description/website/icon for frontends
 pub mod minimum_unstake_amount; // issue #441 â€” minimum unstake amount
@@ -93,6 +107,7 @@ pub mod vesting_cliff; // issue #287 â€” reward vesting cliff // reward-tok
 
 pub use nft::StakeReceiptNFT;
 pub use vault::VaultContract;
+pub use vault::{fee_change_notice, guardian_pause, guardian_veto};
 
 #[cfg(test)]
 mod test_issues_751;
@@ -216,5 +231,17 @@ mod test_issue_920;
 
 #[cfg(test)]
 mod test_issue_1018;
+
+#[cfg(test)]
+mod test_solvency_report;
+
+#[cfg(test)]
+mod test_admin_abuse_simulation;
+
+#[cfg(test)]
+mod test_operation_order_property;
+
 #[cfg(test)]
 mod test_fault_injection;
+#[cfg(test)]
+mod test_issue_1060_parity;

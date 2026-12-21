@@ -1,0 +1,13 @@
+{
+  "name": "stellar-defi-vault-frontend-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.10.1",
+    "@playwright/test": "1.49.1",
+    "typescript": "5.7.3"
+  }
+}

@@ -1,0 +1,436 @@
+{
+  "constants": {
+    "default_token_decimals": 7,
+    "bps_denominator": 10000,
+    "ledgers_per_day": 17280,
+    "ledgers_per_week": 120960,
+    "stellar_ledgers_per_year": 6307200,
+    "default_calendar_pad_bps": 1000
+  },
+  "amount_formatting": [
+    {
+      "raw": "0",
+      "decimals": 7,
+      "display": "0.0000000"
+    },
+    {
+      "raw": "0",
+      "decimals": 0,
+      "display": "0"
+    },
+    {
+      "raw": "0",
+      "decimals": 6,
+      "display": "0.000000"
+    },
+    {
+      "raw": "0",
+      "decimals": 18,
+      "display": "0.000000000000000000"
+    },
+    {
+      "raw": "1",
+      "decimals": 7,
+      "display": "0.0000001"
+    },
+    {
+      "raw": "1",
+      "decimals": 0,
+      "display": "1"
+    },
+    {
+      "raw": "1",
+      "decimals": 6,
+      "display": "0.000001"
+    },
+    {
+      "raw": "1",
+      "decimals": 8,
+      "display": "0.00000001"
+    },
+    {
+      "raw": "1",
+      "decimals": 18,
+      "display": "0.000000000000000001"
+    },
+    {
+      "raw": "10000000",
+      "decimals": 7,
+      "display": "1.0000000"
+    },
+    {
+      "raw": "123456789123456789",
+      "decimals": 7,
+      "display": "12345678912.3456789"
+    },
+    {
+      "raw": "-1",
+      "decimals": 7,
+      "display": "-0.0000001"
+    },
+    {
+      "raw": "-1000000",
+      "decimals": 6,
+      "display": "-1.000000"
+    },
+    {
+      "raw": "18446744073709551615",
+      "decimals": 6,
+      "display": "18446744073709.551615"
+    },
+    {
+      "raw": "170141183460469231731687303715884105727",
+      "decimals": 7,
+      "display": "17014118346046923173168730371588.4105727"
+    },
+    {
+      "raw": "170141183460469231731687303715884105727",
+      "decimals": 18,
+      "display": "170141183460469231731.687303715884105727"
+    },
+    {
+      "raw": "-170141183460469231731687303715884105728",
+      "decimals": 7,
+      "display": "-17014118346046923173168730371588.4105728"
+    }
+  ],
+  "amount_parsing": [
+    {
+      "display": "0",
+      "decimals": 7,
+      "raw": "0"
+    },
+    {
+      "display": "0.0",
+      "decimals": 7,
+      "raw": "0"
+    },
+    {
+      "display": "0.0000001",
+      "decimals": 7,
+      "raw": "1"
+    },
+    {
+      "display": "1",
+      "decimals": 7,
+      "raw": "10000000"
+    },
+    {
+      "display": "1.5",
+      "decimals": 6,
+      "raw": "1500000"
+    },
+    {
+      "display": "1.000000000000000001",
+      "decimals": 18,
+      "raw": "1000000000000000001"
+    },
+    {
+      "display": "12345678912.3456789",
+      "decimals": 7,
+      "raw": "123456789123456789"
+    },
+    {
+      "display": "-0.0000001",
+      "decimals": 7,
+      "raw": "-1"
+    },
+    {
+      "display": "42",
+      "decimals": 0,
+      "raw": "42"
+    },
+    {
+      "display": "17014118346046923173168730371588.4105727",
+      "decimals": 7,
+      "raw": "170141183460469231731687303715884105727"
+    }
+  ],
+  "amount_scaling": [
+    {
+      "amount": "0",
+      "from_decimals": 6,
+      "to_decimals": 7,
+      "expected": "0"
+    },
+    {
+      "amount": "1",
+      "from_decimals": 6,
+      "to_decimals": 7,
+      "expected": "10"
+    },
+    {
+      "amount": "1",
+      "from_decimals": 18,
+      "to_decimals": 7,
+      "expected": "0"
+    },
+    {
+      "amount": "99999999999",
+      "from_decimals": 18,
+      "to_decimals": 7,
+      "expected": "0"
+    },
+    {
+      "amount": "100000000000",
+      "from_decimals": 18,
+      "to_decimals": 7,
+      "expected": "1"
+    },
+    {
+      "amount": "199999999999",
+      "from_decimals": 18,
+      "to_decimals": 7,
+      "expected": "1"
+    },
+    {
+      "amount": "1000000",
+      "from_decimals": 6,
+      "to_decimals": 7,
+      "expected": "10000000"
+    },
+    {
+      "amount": "100000000",
+      "from_decimals": 8,
+      "to_decimals": 7,
+      "expected": "10000000"
+    },
+    {
+      "amount": "15",
+      "from_decimals": 8,
+      "to_decimals": 7,
+      "expected": "1"
+    },
+    {
+      "amount": "10000000",
+      "from_decimals": 7,
+      "to_decimals": 7,
+      "expected": "10000000"
+    },
+    {
+      "amount": "170141183460469231731687303715884105727",
+      "from_decimals": 18,
+      "to_decimals": 7,
+      "expected": "1701411834604692317316873037"
+    }
+  ],
+  "share_conversions": [
+    {
+      "total_shares": "0",
+      "total_deposited": "0",
+      "amount": "0",
+      "token_decimals": 7,
+      "expected_shares": "0"
+    },
+    {
+      "total_shares": "0",
+      "total_deposited": "0",
+      "amount": "1000000",
+      "token_decimals": 6,
+      "expected_shares": "10000000"
+    },
+    {
+      "total_shares": "0",
+      "total_deposited": "0",
+      "amount": "1000000000000000000",
+      "token_decimals": 18,
+      "expected_shares": "10000000"
+    },
+    {
+      "total_shares": "0",
+      "total_deposited": "0",
+      "amount": "1",
+      "token_decimals": 18,
+      "expected_shares": "0"
+    },
+    {
+      "total_shares": "10000000",
+      "total_deposited": "1000000",
+      "amount": "500000",
+      "token_decimals": 6,
+      "expected_shares": "5000000"
+    },
+    {
+      "total_shares": "10000000",
+      "total_deposited": "30000000",
+      "amount": "1",
+      "token_decimals": 7,
+      "expected_shares": "0"
+    },
+    {
+      "total_shares": "10000003",
+      "total_deposited": "10000000",
+      "amount": "7",
+      "token_decimals": 7,
+      "expected_shares": "7"
+    }
+  ],
+  "shares_to_amount_conversions": [
+    {
+      "total_shares": "0",
+      "total_deposited": "0",
+      "shares": "100",
+      "token_decimals": 7,
+      "expected_amount": "0"
+    },
+    {
+      "total_shares": "10000000",
+      "total_deposited": "15000000",
+      "shares": "3333333",
+      "token_decimals": 7,
+      "expected_amount": "4999999"
+    },
+    {
+      "total_shares": "10000000",
+      "total_deposited": "1000000",
+      "shares": "1",
+      "token_decimals": 6,
+      "expected_amount": "0"
+    },
+    {
+      "total_shares": "10000000",
+      "total_deposited": "10000000",
+      "shares": "1",
+      "token_decimals": 7,
+      "expected_amount": "1"
+    }
+  ],
+  "ledger_conversions": {
+    "days_to_ledgers": [
+      {
+        "days": "0",
+        "expected": "0"
+      },
+      {
+        "days": "0.000025",
+        "expected": "0"
+      },
+      {
+        "days": "0.00003",
+        "expected": "1"
+      },
+      {
+        "days": "0.00006",
+        "expected": "1"
+      },
+      {
+        "days": "0.5",
+        "expected": "8640"
+      },
+      {
+        "days": "1",
+        "expected": "17280"
+      },
+      {
+        "days": "1.5",
+        "expected": "25920"
+      },
+      {
+        "days": "7",
+        "expected": "120960"
+      },
+      {
+        "days": "30",
+        "expected": "518400"
+      },
+      {
+        "days": "365",
+        "expected": "6307200"
+      },
+      {
+        "days": "248551",
+        "expected": "4294961280"
+      },
+      {
+        "days": "100000000",
+        "expected": "1728000000000"
+      }
+    ],
+    "days_to_ledgers_padded": [
+      {
+        "days": "0",
+        "pad_bps": 1000,
+        "expected": "0"
+      },
+      {
+        "days": "0.00003",
+        "pad_bps": 5000,
+        "expected": "2"
+      },
+      {
+        "days": "1",
+        "pad_bps": 0,
+        "expected": "17280"
+      },
+      {
+        "days": "1",
+        "pad_bps": 1,
+        "expected": "17282"
+      },
+      {
+        "days": "1",
+        "pad_bps": 3,
+        "expected": "17285"
+      },
+      {
+        "days": "1",
+        "pad_bps": 1000,
+        "expected": "19008"
+      },
+      {
+        "days": "30",
+        "pad_bps": 1000,
+        "expected": "570240"
+      },
+      {
+        "days": "100000000",
+        "pad_bps": 1000,
+        "expected": "1900800000000"
+      }
+    ],
+    "ledgers_to_days": [
+      {
+        "ledgers": "0",
+        "whole_days": "0",
+        "remainder_ledgers": "0",
+        "days_floor_1e6": "0.000000"
+      },
+      {
+        "ledgers": "1",
+        "whole_days": "0",
+        "remainder_ledgers": "1",
+        "days_floor_1e6": "0.000057"
+      },
+      {
+        "ledgers": "8640",
+        "whole_days": "0",
+        "remainder_ledgers": "8640",
+        "days_floor_1e6": "0.500000"
+      },
+      {
+        "ledgers": "17280",
+        "whole_days": "1",
+        "remainder_ledgers": "0",
+        "days_floor_1e6": "1.000000"
+      },
+      {
+        "ledgers": "120960",
+        "whole_days": "7",
+        "remainder_ledgers": "0",
+        "days_floor_1e6": "7.000000"
+      },
+      {
+        "ledgers": "6307200",
+        "whole_days": "365",
+        "remainder_ledgers": "0",
+        "days_floor_1e6": "365.000000"
+      },
+      {
+        "ledgers": "4294967295",
+        "whole_days": "248551",
+        "remainder_ledgers": "6015",
+        "days_floor_1e6": "248551.348090"
+      }
+    ]
+  }
+}

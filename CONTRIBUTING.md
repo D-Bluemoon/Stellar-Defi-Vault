@@ -49,6 +49,18 @@ gitleaks. CI runs the same set so local and remote agree.
 cargo test --features testutils
 ```
 
+### Soroban test budgets
+
+Tests use Soroban's normal resource limits by default. Avoid resetting a test
+environment to an unlimited budget: it can hide CPU or memory use that would
+fail on-network. In the pinned Soroban SDK 29, the unlimited-budget API is
+`env.budget().reset_unlimited()`; SDK versions can expose differently named
+budget APIs, so update the CI check in
+[`scripts/check-unlimited-budget-resets.sh`](scripts/check-unlimited-budget-resets.sh)
+when upgrading the SDK. A remaining reset must have an immediately preceding
+`// budget-ok: <reason>` comment explaining why the test intentionally needs
+it (for example, to seed a large benchmark fixture before measuring one call).
+
 ### Building the WASM Contract
 
 ```bash
@@ -122,6 +134,21 @@ If you accidentally stage snapshot files, remove them with:
 ```bash
 git rm -r --cached test_snapshots/
 ```
+
+## Ledger snapshots
+
+`tests/ledger_snapshot.rs` replays checks against a snapshot of the deployed
+contract in `tests/snapshots/ledger/`. This is separate from the gitignored
+`test_snapshots/` folder above. To refresh it:
+
+```bash
+CONTRACT_ID=C... NETWORK=testnet ./scripts/export-ledger-snapshot.sh
+cargo test --test ledger_snapshot
+```
+
+The script needs the Stellar CLI and refuses a snapshot over 5 MiB. Commit
+`vault.json` and `contract_id.txt` together, and say which ledger you took it
+at in the PR. Without a snapshot the tests skip.
 
 ## PR Checklist
 

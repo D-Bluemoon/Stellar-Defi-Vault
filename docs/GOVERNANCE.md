@@ -2,6 +2,12 @@
 
 This document describes the lifecycle of a governance proposal, the `ProposalState` enum, and how to query the current state of any proposal.
 
+Contract-owned stake positions use the lesser of their current shares and
+previous-ledger checkpoint for governance stake weight. This prevents a caller
+contract from gaining vote weight through a same-ledger deposit or voting after
+exiting in the same ledger. Account-owned positions continue to use their live
+stake balance. See [ADR-0007](adr/0007-contract-governance-checkpoints.md).
+
 ---
 
 ## Proposal lifecycle diagram

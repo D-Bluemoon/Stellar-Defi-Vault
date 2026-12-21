@@ -113,3 +113,9 @@ early-exit penalty may apply unless a waiver is active.
 All formulas, worked examples, caps, and constants are in
 [`docs/ECONOMICS.md`](./ECONOMICS.md). Terms are defined in
 [`docs/GLOSSARY.md`](./GLOSSARY.md).
+
+## Can someone front-run or sandwich my transaction?
+
+Ordering can matter around reward injections, rate/fee changes, zaps and
+router swaps. Use `min_out` and a deadline on every swap. See
+[`docs/MEV.md`](./MEV.md) for the full analysis and residual risks.

@@ -165,7 +165,7 @@ function validateConfig(config: VaultConfig, configPath: string): string[] {
 
 // Simple TOML parser (basic implementation)
 function parseToml(content: string): VaultConfig {
-  const result: any = {};
+  const result: Record<string, Record<string, unknown>> = {};
   let currentSection = "";
 
   for (const line of content.split("\n")) {
@@ -206,7 +206,7 @@ function parseToml(content: string): VaultConfig {
     }
   }
 
-  return result as VaultConfig;
+  return result as unknown as VaultConfig;
 }
 
 // Main

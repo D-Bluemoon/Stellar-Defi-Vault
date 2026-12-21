@@ -171,6 +171,50 @@ Emitted when the admin sets the governance quorum and pass threshold.
 | data.1 | u32 | pass threshold in basis points |
 | data.2 | u32 | ledger sequence |
 
+### `power_expiry_set` — power_expiry_set
+
+Emitted when the admin sets or shortens an irreversible power expiry.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| topic[0] | Symbol | `"power_expiry_set"` |
+| data.0 | Address | admin |
+| data.1 | AdminPower | affected capability |
+| data.2 | u32 | expiry ledger |
+| data.3 | u32 | ledger sequence |
+
+### `guardian_changed` — guardian_changed
+
+Emitted on admin/governance guardian rotation, removal, or resignation.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| topic[0] | Symbol | `"guardian_changed"` |
+| data.0 | Option<Address> | previous guardian |
+| data.1 | Option<Address> | new guardian |
+| data.2 | u32 | ledger sequence |
+
+### `guardian_resigned` — guardian_resigned
+
+Emitted when the current guardian resigns.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| topic[0] | Symbol | `"guardian_resigned"` |
+| data.0 | Address | resigning guardian |
+| data.1 | u32 | ledger sequence |
+
+### `bounds_tight` — bounds_tightened
+
+Emitted when governance limits are tightened by the admin or a multisig proposal.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| topic[0] | Symbol | `"bounds_tight"` |
+| data.0 | u32 | maximum fee in basis points |
+| data.1 | u32 | maximum reward rate in basis points |
+| data.2 | i128 | maximum pool-cap change per step |
+
 
 ### `token_fee_set` — token_fee_override_set
 Emitted when a per-token deposit/unstake fee override is configured or cleared.

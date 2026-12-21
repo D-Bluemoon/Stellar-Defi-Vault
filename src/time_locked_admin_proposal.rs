@@ -88,6 +88,10 @@ impl VaultContract {
     /// executable after `delay_ledgers`. `change_type` is limited to
     /// `MAX_CHANGE_TYPE_LEN` bytes (`InputTooLong` otherwise). Returns the
     /// new proposal's id.
+    ///
+    /// # Privacy
+    /// `change_type` is stored and emitted publicly; use neutral parameter
+    /// labels only and never PII (`docs/DATA_POLICY.md`).
     pub fn announce_config_change(
         env: Env,
         admin_addr: Address,

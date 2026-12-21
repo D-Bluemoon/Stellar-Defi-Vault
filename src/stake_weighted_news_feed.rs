@@ -66,6 +66,10 @@ fn set_voted(env: &Env, item_id: u32, voter: &Address) {
 impl VaultContract {
     /// Any staker can submit; `title` is limited to `MAX_NEWS_TITLE_LEN` bytes
     /// and `content_hash` must be exactly `NEWS_CONTENT_HASH_LEN` bytes.
+    ///
+    /// # Privacy
+    /// `title` is stored and emitted publicly; never include PII. Off-chain
+    /// content should be referenced via `content_hash` only (`docs/DATA_POLICY.md`).
     pub fn submit_news_item(
         env: Env,
         user: Address,

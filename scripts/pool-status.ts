@@ -37,6 +37,7 @@
  * `node:child_process`.)
  */
 
+import { formatAmount } from "../packages/sdk/src/amount.js";
 import { simulateWithStellar } from "./rpc.js";
 
 interface PoolStatus {
@@ -44,10 +45,10 @@ interface PoolStatus {
   network: string;
   contractId: string;
   decimals: number;
-  tvl: number;
+  tvl: string;
   tvlRaw: string;
   rateBps: number;
-  rewardPoolBalance: number;
+  rewardPoolBalance: string;
   rewardPoolBalanceRaw: string;
   projectedRunwayLedgers: number;
   paused: boolean;
@@ -200,7 +201,6 @@ function fetchStatus(args: Args): PoolStatus {
   const projectedRunwayLedgers = Number(parseLastNumber(invokeReadOnly(args, "get_projected_runway")));
   const paused = parseBool(invokeReadOnly(args, "is_paused"));
 
-  const scale = 10 ** args.decimals;
   const alerts: string[] = [];
   if (projectedRunwayLedgers < args.minRunwayLedgers) {
     alerts.push(
@@ -216,10 +216,10 @@ function fetchStatus(args: Args): PoolStatus {
     network: args.rpcUrl ?? args.network,
     contractId: args.contractId,
     decimals: args.decimals,
-    tvl: Number(tvlRaw) / scale,
+    tvl: formatAmount(BigInt(tvlRaw), args.decimals),
     tvlRaw,
     rateBps,
-    rewardPoolBalance: Number(rewardPoolRaw) / scale,
+    rewardPoolBalance: formatAmount(BigInt(rewardPoolRaw), args.decimals),
     rewardPoolBalanceRaw: rewardPoolRaw,
     projectedRunwayLedgers,
     paused,

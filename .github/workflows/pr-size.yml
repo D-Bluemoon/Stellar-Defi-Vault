@@ -1,0 +1,45 @@
+name: PR Size Labeler
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: pr-size-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  label-pr:
+    name: Label PR size
+    if: github.event_name == 'pull_request_target'
+    runs-on: ubuntu-latest
+    steps:
+      # Run the checker from the trusted base commit, never PR head code.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - name: Label PR size and warn if oversized
+        run: python3 scripts/pr_size.py label
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  second-reviewer-gate:
+    name: Second reviewer gate (contract logic)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - name: Enforce two approvals for large contract-logic diffs
+        run: python3 scripts/pr_size.py check-reviewers
+        env:
+          GH_TOKEN: ${{ github.token }}

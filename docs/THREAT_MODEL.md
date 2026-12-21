@@ -32,6 +32,20 @@ Stellar Asset Contract (SAC) tokens represent classic Stellar assets bridged int
 3. **Solvency Auditing**:
    Routine automated monitoring via `get_solvency_report()` detects external balance modifications.
 
+## Same-transaction composition (#1038)
+
+The test-only `Attacker` contract executes deposit, direct donation, harvest,
+governance vote, claim, and exit steps in one transaction using a small action
+DSL. Composition coverage confirms direct donations do not increase internal
+share accounting, an empty strategy set cannot produce harvest proceeds, and
+an immediate claim cannot pay rewards that have not accrued. For contract-owned
+positions, governance stake weight is capped by both the current balance and
+the previous ledger's share checkpoint, so a contract caller cannot gain vote
+weight by depositing and voting in the same ledger or vote after exiting.
+Account-owned positions retain the existing live-balance behavior. The tests
+cover deposit/donate/harvest/exit, deposit/vote/exit, and deposit/claim/exit
+sequences.
+
 ## Storage Growth Griefing Audit (#1036)
 
 | Storage Structure | Growth Trigger | Current Bound / Guard | Attacker Cost & Mitigation |
@@ -41,3 +55,8 @@ Stellar Asset Contract (SAC) tokens represent classic Stellar assets bridged int
 | `BalanceCheckpoints` | Stake/unstake/transfer actions | Capped checkpoint history / pruning | Bounded per-user checkpoint ring |
 | `ShareAllowance` | `approve` / `increase_allowance` | Temporary storage with explicit `expiration_ledger` | Auto-expires at `expiration_ledger`; zero persistent bloat |
 | `ValidatorDelegation` | `delegate` | Single active delegate per staker | Overwrites existing key; O(1) storage per user |
+
+## Transaction ordering (MEV)
+
+Front-running, sandwich and snapshot-gaming risks are analysed in
+[`docs/MEV.md`](./MEV.md).
