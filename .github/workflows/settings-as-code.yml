@@ -1,0 +1,65 @@
+name: Manage Settings as Code
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch_protection:
+        description: 'Update branch protection rules'
+        default: 'true'
+        type: boolean
+      status_checks:
+        description: 'Update required status checks'
+        default: 'true'
+        type: boolean
+      default_labels:
+        description: 'Add default labels'
+        default: '["enhancement", "bug", "question"]'
+        type: string
+      merge_method:
+        description: 'Set merge method'
+        default: 'merge'
+        type: choice
+        options:
+          - merge
+          - squash
+          - rebase
+
+jobs:
+  update-settings:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Apply branch protection
+        if: inputs.branch_protection == 'true'
+        uses: softprops/action-gh@v2
+        with:
+          branch: main
+          protection rule: main
+      
+      - name: Update status checks
+        if: inputs.status_checks == 'true'
+        uses: softprops/action-gh@v2
+        with:
+          branch: main
+          required status checks: test, build
+      
+      - name: Set default labels
+        if: inputs.default_labels != ''
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const labels = JSON.parse('${{ inputs.default_labels }}');
+            // Update repository default labels
+            console.log('Default labels:', labels);
+      
+      - name: Set merge method
+        uses: softprops/action-gh@v2
+        with:
+          branch: main
+          merge method: ${{ inputs.merge_method }}

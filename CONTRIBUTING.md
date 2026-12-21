@@ -159,3 +159,7 @@ Both files are JSON arrays of objects with title and body (or summary).
 Existing issues also need number, and for closed issues state and closed_at
 in UTC ISO format. Each draft is also compared with earlier drafts.
 Run `python3 -B scripts/test_issue_checks.py` to test the checks.
+
+## Declaring Issue & PR Dependencies
+
+If an issue or PR depends on another issue or PR being merged first, include `Depends on #N` in the body. CI will automatically add the `blocked` label until all declared dependencies are closed (maintainers can override with `dependency-waived`).

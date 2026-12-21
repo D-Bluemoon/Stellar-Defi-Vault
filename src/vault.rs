@@ -521,6 +521,46 @@ impl VaultContract {
         Ok(shares_minted)
     }
 
+    /// Returns the maximum amount `user` can currently deposit, returning 0 when
+    /// deposits are paused or any cap is reached.
+    pub fn max_deposit(env: Env, user: Address) -> i128 {
+        if crate::pause_mask::effective_mask(&env) != 0 {
+            return 0;
+        }
+        let mut limit = i128::MAX;
+        let user_cap = crate::max_deposit_cap::get_cap(&env);
+        if user_cap > 0 {
+            let user_shares = balance::get_shares(&env, &user).max(0);
+            limit = limit.min(user_cap.saturating_sub(user_shares).max(0));
+        }
+        let pool_cap = balance::get_pool_cap(&env);
+        if pool_cap > 0 {
+            let tvl = balance::get_total_deposited(&env).max(0);
+            limit = limit.min(pool_cap.saturating_sub(tvl).max(0));
+        }
+        limit.max(0)
+    }
+
+    /// Returns the maximum amount `user` can currently withdraw, reflecting
+    /// pause state and daily withdrawal limits.
+    pub fn max_withdraw(env: Env, user: Address) -> i128 {
+        if crate::pause_mask::effective_mask(&env) != 0 {
+            return 0;
+        }
+        let shares = balance::get_shares(&env, &user).max(0);
+        let daily_rem = crate::daily_withdrawal_limit::remaining(&env, &user).max(0);
+        shares.min(daily_rem)
+    }
+
+    /// Returns the maximum shares `user` can currently redeem, returning 0 when
+    /// paused.
+    pub fn max_redeem(env: Env, user: Address) -> i128 {
+        if crate::pause_mask::effective_mask(&env) != 0 {
+            return 0;
+        }
+        balance::get_shares(&env, &user).max(0)
+    }
+
     /// Deposit on behalf of `owner` using `spender`'s token allowance, and
     /// credit the minted shares to `receiver` (issue #874).
     ///
@@ -1867,6 +1907,40 @@ impl VaultContract {
             .ok_or(VaultError::ArithmeticError)
     }
 
+    /// Convert underlying assets to vault shares using floor rounding consistent
+    /// with `deposit` (#820). Returns 0 when `total_shares == 0` or `assets <= 0`.
+    pub fn convert_to_shares(env: Env, assets: i128) -> Result<i128, VaultError> {
+        let total_shares = balance::get_total_shares(&env);
+        if total_shares == 0 || assets <= 0 {
+            return Ok(0);
+        }
+        let total_deposited = balance::get_total_deposited(&env);
+        balance::amount_to_shares_with_decimals(
+            total_shares,
+            total_deposited,
+            assets,
+            balance::get_stake_decimals(&env),
+        )
+        .ok_or(VaultError::ArithmeticError)
+    }
+
+    /// Convert vault shares to underlying assets using floor rounding consistent
+    /// with `preview_redeem` (#820). Returns 0 when `total_shares == 0` or `shares <= 0`.
+    pub fn convert_to_assets(env: Env, shares: i128) -> Result<i128, VaultError> {
+        let total_shares = balance::get_total_shares(&env);
+        if total_shares == 0 || shares <= 0 {
+            return Ok(0);
+        }
+        let total_deposited = balance::get_total_deposited(&env);
+        balance::shares_to_amount_with_decimals(
+            total_shares,
+            total_deposited,
+            shares,
+            balance::get_stake_decimals(&env),
+        )
+        .ok_or(VaultError::ArithmeticError)
+    }
+
     /// Read-only query for pending staking rewards, expressed in reward token
     /// decimals. Internally rewards accrue in stake token precision, so the
     /// result is normalized to the reward token's precision before returning.
@@ -3077,6 +3151,52 @@ impl VaultContract {
 
     pub fn get_unstake_fee_bps(env: Env) -> u32 {
         balance::get_unstake_fee_bps(&env)
+    }
+
+    // ── Issue #985: time-decaying unstake fee ─────────────────────────────────
+
+    /// Configure a linearly-decaying unstake fee.
+    ///
+    /// The fee starts at `start_bps` for a fresh stake (age 0) and falls to 0
+    /// once the staker has held for `decay_ledgers`. Shares older than
+    /// `decay_ledgers` are always fee-free. New deposits from the same user
+    /// reset the position age to the current ledger.
+    ///
+    /// Pass `start_bps = 0` to clear the decay config (reverts to the flat fee).
+    /// While a decay config is active it takes precedence over both the flat
+    /// `UnstakeFeeBps` and the utilisation-based `DynamicFeeConfig`.
+    pub fn set_fee_decay(
+        env: Env,
+        admin: Address,
+        start_bps: u32,
+        decay_ledgers: u32,
+    ) -> Result<(), VaultError> {
+        let stored_admin = admin::get_admin(&env)?;
+        if admin != stored_admin {
+            return Err(VaultError::Unauthorized);
+        }
+        admin.require_auth();
+        if start_bps == 0 {
+            balance::clear_fee_decay_config(&env);
+            return Ok(());
+        }
+        if start_bps > BOOST_BPS_BASE {
+            return Err(VaultError::UnstakeFeeTooHigh);
+        }
+        if decay_ledgers == 0 {
+            return Err(VaultError::BelowMinimumStake);
+        }
+        balance::set_fee_decay_config(&env, &crate::storage::FeeDecayConfig { start_bps, decay_ledgers });
+        Ok(())
+    }
+
+    /// Return the decayed fee (in bps) that would be charged if `user`
+    /// withdrew `shares` right now, based solely on their position age and
+    /// the active fee-decay config. Returns 0 when no decay config is set,
+    /// when the position does not exist, or when the holding period has fully
+    /// elapsed.
+    pub fn get_unstake_fee_quote(env: Env, user: Address, _shares: i128) -> i128 {
+        Self::compute_decay_fee_bps_for(&env, &user) as i128
     }
 
     pub fn get_reward_pool_balance(env: Env) -> i128 {
@@ -6861,6 +6981,9 @@ impl VaultContract {
         } else if crate::rage_quit::is_active(env) {
             // A rage-quit window is open: exits are fee-free (locks still apply).
             0
+        } else if balance::get_fee_decay_config(env).is_some() {
+            // Issue #985: time-decaying fee takes precedence over both flat and dynamic.
+            Self::compute_decay_fee_bps_for(env, staker)
         } else if balance::get_dynamic_fee_config(env).is_some() {
             Self::compute_dynamic_fee_bps(env)
         } else {
@@ -9883,9 +10006,8 @@ impl VaultContract {
         let token_client = token::Client::new(&env, &token_addr);
         token_client.transfer(&env.current_contract_address(), &protocol, &amount);
 
-        use soroban_sdk::IntoVal;
-        let args: Vec<soroban_sdk::Val> = (env.current_contract_address(), amount).into_val(&env);
-        env.invoke_contract::<()>(&protocol, &symbol_short!("deposit"), args);
+        crate::typed_clients::YieldProtocolClient::new(&env, &protocol)
+            .deposit(&env.current_contract_address(), &amount);
 
         let deployed = balance::get_yield_deployed(&env)
             .checked_add(amount)
@@ -9914,10 +10036,8 @@ impl VaultContract {
         }
 
         let token_addr = Self::token_address(&env)?;
-        use soroban_sdk::IntoVal;
-        let args: Vec<soroban_sdk::Val> =
-            (token_addr, env.current_contract_address(), amount).into_val(&env);
-        let returned: i128 = env.invoke_contract(&protocol, &symbol_short!("withdraw"), args);
+        let returned: i128 = crate::typed_clients::YieldProtocolClient::new(&env, &protocol)
+            .withdraw(&token_addr, &env.current_contract_address(), &amount);
 
         balance::set_yield_deployed(&env, deployed - amount);
 
@@ -10655,6 +10775,38 @@ impl VaultContract {
         config.base_fee_bps + extra as u32
     }
 
+    // ── Issue #985: time-decaying fee helper ──────────────────────────────────
+
+    /// Compute the decayed unstake fee in bps for `user`.
+    ///
+    /// Returns 0 when no decay config is set, when the user has no recorded
+    /// stake-entry ledger, or when the holding period has fully elapsed.
+    fn compute_decay_fee_bps_for(env: &Env, user: &Address) -> u32 {
+        let config = match balance::get_fee_decay_config(env) {
+            Some(c) => c,
+            None => return 0,
+        };
+        let staked_at: u32 = env
+            .storage()
+            .persistent()
+            .get(&DataKey::StakedAtLedger(user.clone()))
+            .unwrap_or(0);
+        if staked_at == 0 {
+            return 0;
+        }
+        let age = env.ledger().sequence().saturating_sub(staked_at);
+        if age >= config.decay_ledgers {
+            return 0;
+        }
+        // Linear interpolation: fee = start_bps * (decay_ledgers - age) / decay_ledgers
+        let remaining = (config.decay_ledgers - age) as u64;
+        let total = config.decay_ledgers as u64;
+        let bps = (config.start_bps as u64)
+            .saturating_mul(remaining)
+            / total;
+        bps as u32
+    }
+
     // ── Issue #214: staker reputation score helpers ───────────────────────────
 
     /// `min(position_age_ledgers / STELLAR_LEDGERS_PER_YEAR, 1) * 2500`.
@@ -11360,10 +11512,8 @@ impl VaultContract {
         let condition =
             balance::get_price_condition(&env, &user).ok_or(VaultExtError::NotInitialized)?;
 
-        use soroban_sdk::IntoVal;
-        let args: Vec<soroban_sdk::Val> = (condition.asset_id.clone(),).into_val(&env);
-        let oracle_price: i128 =
-            env.invoke_contract(&oracle_addr, &symbol_short!("get_price"), args);
+        let oracle_price: i128 = crate::typed_clients::OracleAdapterClient::new(&env, &oracle_addr)
+            .get_price(&condition.asset_id);
 
         let met = match condition.direction {
             TriggerDirection::Below => oracle_price < condition.trigger_price,
@@ -14212,10 +14362,41 @@ impl VaultContract {
             .unwrap_or(0)
     }
 
-    /// Read-only query for the number of unique depositor addresses that have
-    /// ever deposited into the pool (issue #568).
+    /// Read-only query for the number of depositor addresses that count toward
+    /// the depositor cap (issue #991).
+    ///
+    /// When a minimum counted position has been configured via
+    /// `set_min_counted_position`, only positions at or above that threshold
+    /// are included. Otherwise every non-zero position counts.
     pub fn get_depositor_count(env: Env) -> u32 {
-        Self::depositor_count(&env)
+        crate::vault::depositor_index::qualifying_count(&env)
+    }
+
+    /// Admin: set the minimum share balance a position must hold to count
+    /// toward the depositor cap (issue #991).
+    ///
+    /// Dust wallets that never reach `amount` are ignored by
+    /// `get_depositor_count` and do not consume a cap slot. `0` disables the
+    /// threshold and every non-zero position counts (the default).
+    ///
+    /// # Authorization
+    /// Requires the stored admin to sign.
+    ///
+    /// # Errors
+    /// - `Unauthorized`: caller is not the stored admin.
+    /// - `NotInitialized`: no admin is stored.
+    pub fn set_min_counted_position(
+        env: Env,
+        admin: Address,
+        amount: i128,
+    ) -> Result<(), VaultError> {
+        admin.require_auth();
+        if admin != admin::get_admin(&env)? {
+            return Err(VaultError::Unauthorized);
+        }
+        crate::vault::depositor_index::set_min_counted_position(&env, amount);
+        crate::ttl_management::bump(&env);
+        Ok(())
     }
 
     // ── Issue #523: top-depositor leaderboard ──────────────────────────────
