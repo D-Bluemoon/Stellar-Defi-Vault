@@ -1,0 +1,53 @@
+name: Frontend E2E
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "examples/frontend/**"
+      - ".github/workflows/frontend-e2e.yml"
+  pull_request:
+    paths:
+      - "examples/frontend/**"
+      - ".github/workflows/frontend-e2e.yml"
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+
+      - name: Install the example frontend
+        working-directory: examples/frontend
+        run: npm ci
+
+      - name: Install the e2e suite
+        working-directory: examples/frontend/e2e
+        run: npm install --no-audit --no-fund
+
+      - name: Install Chromium
+        working-directory: examples/frontend/e2e
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright
+        working-directory: examples/frontend/e2e
+        run: npx playwright test
+
+      - name: Upload traces and screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-failure
+          path: |
+            examples/frontend/e2e/test-results
+            examples/frontend/e2e/playwright-report

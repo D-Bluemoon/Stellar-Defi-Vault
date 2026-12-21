@@ -13,29 +13,29 @@
   </head>
   <body>
     <main>
-      <h1>Stellar DeFi Vault — Deposit</h1>
-      <button id="wallet" type="button">Connect wallet</button>
+      <h1 data-i18n="heading">Stellar DeFi Vault: Deposit</h1>
+      <button id="wallet" type="button" data-i18n="wallet.connect">Connect wallet</button>
       <p id="wallet-address"></p>
       <form id="deposit-form">
         <label>
-          Contract ID
+          <span data-i18n="field.contract">Contract ID</span>
           <input id="contract-id" type="text" placeholder="C..." required />
         </label>
         <label>
-          Amount (token base units)
+          <span data-i18n="field.amount">Amount (token base units)</span>
           <input id="amount" type="text" inputmode="numeric" pattern="[0-9]+" value="10000000" required />
         </label>
         <label>
           <input id="sponsor-mode-toggle" type="checkbox" />
-          Sponsor fees via Fee-Bump Relayer (0 XLM required)
+          <span data-i18n="sponsor.toggle">Sponsor fees via Fee-Bump Relayer (0 XLM required)</span>
         </label>
         <div id="sponsor-url-row" hidden>
           <label>
-            Sponsor Relayer URL
+            <span data-i18n="sponsor.url">Sponsor Relayer URL</span>
             <input id="sponsor-url" type="url" placeholder="https://relayer.example/sponsor" />
           </label>
         </div>
-        <button id="deposit" type="submit" disabled>Deposit</button>
+        <button id="deposit" type="submit" data-i18n="deposit" disabled>Deposit</button>
       </form>
       <p id="status" role="status"></p>
     </main>
