@@ -240,6 +240,9 @@ pub enum AdminAction {
     SetNftContract,
     SetRestakeWindow,
     SetRewardToken,
+    SetGuardian(Address),
+    TightenBounds(crate::governance_bounds::Bounds),
+    SetPoolCap(i128),
 }
 
 #[contracttype]

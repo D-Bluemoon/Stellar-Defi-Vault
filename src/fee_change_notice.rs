@@ -134,7 +134,9 @@ pub fn settle_pending_fee_change(env: &Env) {
 /// Returns `Ok(true)` when the change was applied immediately, `Ok(false)` when
 /// it was queued.
 pub fn propose_fee_change(env: &Env, new_bps: u32) -> Result<bool, VaultError> {
-    if new_bps > MAX_FEE_BPS {
+    if new_bps > MAX_FEE_BPS
+        || new_bps > crate::governance_bounds::get(env).max_fee_bps
+    {
         return Err(VaultError::UnstakeFeeTooHigh);
     }
 

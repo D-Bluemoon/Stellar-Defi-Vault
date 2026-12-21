@@ -58,6 +58,8 @@ pub mod balance_checkpoints; // issues #709, #710 â€” balance checkpoints a
 pub mod cross_pool_identity; // issue #470 â€” cross-pool identity
 pub mod daily_community_tip; // issue #458 â€” daily stake-weighted featured tip vote
 pub mod governance_params; // issue #712 â€” governance quorum and pass threshold
+pub mod governance_bounds;
+pub mod progressive_decentralization; // issue #712 â€” governance quorum and pass threshold
 pub mod lockdrop_campaign; // issue #460 â€” lockdrop campaign
 pub mod address_blocklist; // admin blocklist for compromised or sanctioned accounts
 pub mod withdrawal_allowlist; // user-defined withdrawal destination allowlist
@@ -93,6 +95,7 @@ pub mod vesting_cliff; // issue #287 â€” reward vesting cliff // reward-tok
 
 pub use nft::StakeReceiptNFT;
 pub use vault::VaultContract;
+pub use vault::{fee_change_notice, guardian_pause, guardian_veto};
 
 #[cfg(test)]
 mod test_issues_751;

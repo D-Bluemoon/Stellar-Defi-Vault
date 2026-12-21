@@ -92,6 +92,27 @@ calls them:
   additional time delay. Admin recovery has its own delay. The timelock can be
   set to zero, so delayed actions are not an absolute guarantee.
 
+### Progressive admin-power expiries
+
+The admin can publish an irreversible expiry schedule. Each expiry can be
+shortened but not extended or removed; the capability is unavailable starting
+at the listed ledger. `None` means no expiry is configured.
+
+| Admin power | Expiry ledger |
+|---|---|
+| Economics (reward rates and fees) | `None` or `Some(ledger)` in `get_power_schedule()` |
+| Treasury | `None` or `Some(ledger)` in `get_power_schedule()` |
+| Emergency (pause and unpause) | `None` or `Some(ledger)` in `get_power_schedule()` |
+| Upgrade | `None` or `Some(ledger)` in `get_power_schedule()` |
+| Governance (proposal execution) | `None` or `Some(ledger)` in `get_power_schedule()` |
+| Access (guardian and role administration) | `None` or `Some(ledger)` in `get_power_schedule()` |
+| Migration | `None` or `Some(ledger)` in `get_power_schedule()` |
+
+`set_power_expiry(admin, power, expires_at, confirm)` requires `confirm = true`.
+Calls guarded by an expired capability revert with `PowerExpired`. The
+deployment's immutable `Bounds` also limits the maximum fee, reward rate, and
+per-step pool-cap change; `tighten_bounds` can only reduce those limits.
+
 The admin cannot withdraw another user's shares or principal through the normal
 withdrawal path: user withdrawals require the user's own authorization. Read
 the full function-by-function model, shutdown behavior, and failure scenarios
