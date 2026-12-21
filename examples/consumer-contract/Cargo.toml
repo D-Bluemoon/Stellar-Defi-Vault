@@ -12,6 +12,7 @@ testutils = ["soroban-sdk/testutils", "stellar-defi-vault/testutils"]
 
 [dependencies]
 soroban-sdk = { version = "=29.0.1" }
+stellar-defi-vault-client = { path = "../../packages/vault-client" }
 
 [dev-dependencies]
 soroban-sdk = { version = "=29.0.1", features = ["testutils"] }

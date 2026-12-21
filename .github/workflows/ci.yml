@@ -13,6 +13,25 @@ env:
   INSTA_UPDATE: no
 
 jobs:
+  vault-client:
+    name: Vault client bindings
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.94.0
+        with:
+          targets: wasm32v1-none
+      - name: Install Stellar CLI
+        run: cargo install --locked stellar-cli --version 26.0.0
+      - name: Build contract and regenerate Rust client
+        run: |
+          cargo build --locked --target wasm32v1-none --release --package stellar-defi-vault --features vault-wasm
+          stellar contract bindings rust --wasm target/wasm32v1-none/release/stellar_defi_vault.wasm
+      - name: Fail when generated bindings differ
+        run: git diff --exit-code -- packages/vault-client
+      - name: Build no_std vault client
+        run: cargo build --locked --target wasm32v1-none --package stellar-defi-vault-client
+
   # Issue #773: run the suite on both the pinned toolchain (required to
   # pass) and current stable (allowed to fail — this is how we spot
   # upcoming toolchain breakage before it's forced on us). `fail-fast:

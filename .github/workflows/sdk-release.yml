@@ -31,3 +31,34 @@ jobs:
           npm run build
           npm run docs
           npm publish --provenance --access public
+
+  publish-vault-client:
+    name: Publish provenance-backed Rust client
+    if: github.repository == 'Rickyy1017/Stellar-Defi-Vault'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.94.0
+        with:
+          targets: wasm32v1-none
+      - name: Verify crate version equals INTERFACE_VERSION
+        run: |
+          interface=$(sed -n 's/^pub(crate) const INTERFACE_VERSION: &str = "\([^"]*\)";/\1/p' src/vault.rs)
+          crate=$(sed -n 's/^version = "\([^"]*\)"/\1/p' packages/vault-client/Cargo.toml | head -n1)
+          test "$interface" = "$crate"
+      - name: Build no_std crate
+        run: cargo build --locked --target wasm32v1-none --package stellar-defi-vault-client
+      - name: Package Rust client
+        run: cargo package --locked --allow-dirty --package stellar-defi-vault-client
+      - name: Attest packaged crate
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: target/package/stellar-defi-vault-client-*.crate
+      - name: Publish to crates.io
+        env:
+          CARGO_REGISTRIES_CRATES_IO_TOKEN: ${{ secrets.CRATES_IO_TOKEN }}
+        run: cargo publish --locked --allow-dirty --package stellar-defi-vault-client
