@@ -230,4 +230,7 @@ mod test_admin_abuse_simulation;
 mod test_operation_order_property;
 
 #[cfg(test)]
-mod test_keeper_idempotency;
+mod test_fault_injection;
+
+#[cfg(test)]
+mod test_issue_1038;

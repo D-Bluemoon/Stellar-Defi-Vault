@@ -7,16 +7,19 @@
     "soak-testnet": "tsx scripts/soak-testnet.ts",
     "fee-bump-deposit": "tsx scripts/fee-bump-deposit.ts",
     "vaultctl": "tsx scripts/vaultctl.ts",
+    "test:operator-signing": "node --import tsx --test scripts/operator-signing.test.ts",
     "typecheck": "tsc --noEmit",
     "export-history": "node --import tsx scripts/export-history.ts",
     "test:rpc": "node --import tsx --test scripts/rpc.test.ts"
   },
   "dependencies": {
-    "@stellar/stellar-sdk": "14.3.0"
+    "@stellar/stellar-sdk": "14.3.0",
+    "@ledgerhq/hw-app-str": "7.9.0",
+    "@ledgerhq/hw-transport-node-hid": "6.33.5"
   },
   "devDependencies": {
     "@types/node": "22.10.2",
-    "tsx": "4.19.2",
+    "tsx": "4.23.16",
     "typescript": "5.7.3"
   }
 }

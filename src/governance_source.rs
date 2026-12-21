@@ -133,9 +133,23 @@ pub fn proposal_config(env: &Env, proposal_id: u32) -> GovernanceSourceConfig {
         .unwrap_or_else(default_config)
 }
 
-/// The user's staked token amount, from their current share balance.
+/// The user's eligible staked token amount. Contract-owned positions use the
+/// previous ledger checkpoint to prevent same-transaction deposit-and-vote
+/// composition; account-owned positions retain the existing live-balance rule.
 pub fn stake_amount(env: &Env, user: &Address) -> Result<i128, VaultError> {
-    let shares = balance::get_shares(env, user);
+    let shares = if user.executable().is_some() {
+        let current_shares = balance::get_shares(env, user);
+        env.ledger()
+            .sequence()
+            .checked_sub(1)
+            .map(|previous_ledger| {
+                crate::balance_checkpoints::historical_balance(env, user, previous_ledger)
+                    .min(current_shares)
+            })
+            .unwrap_or(0)
+    } else {
+        balance::get_shares(env, user)
+    };
     if shares <= 0 {
         return Ok(0);
     }

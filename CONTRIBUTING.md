@@ -49,6 +49,18 @@ gitleaks. CI runs the same set so local and remote agree.
 cargo test --features testutils
 ```
 
+### Soroban test budgets
+
+Tests use Soroban's normal resource limits by default. Avoid resetting a test
+environment to an unlimited budget: it can hide CPU or memory use that would
+fail on-network. In the pinned Soroban SDK 29, the unlimited-budget API is
+`env.budget().reset_unlimited()`; SDK versions can expose differently named
+budget APIs, so update the CI check in
+[`scripts/check-unlimited-budget-resets.sh`](scripts/check-unlimited-budget-resets.sh)
+when upgrading the SDK. A remaining reset must have an immediately preceding
+`// budget-ok: <reason>` comment explaining why the test intentionally needs
+it (for example, to seed a large benchmark fixture before measuring one call).
+
 ### Building the WASM Contract
 
 ```bash

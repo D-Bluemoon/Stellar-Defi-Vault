@@ -10284,8 +10284,7 @@ impl VaultContract {
         }
 
         let raw_weight = crate::governance_source::raw_weight(&env, &gov_source, &user)?;
-        if raw_weight <= 0 && gov_source.mode != crate::governance_source::GovernanceSource::Stake
-        {
+        if raw_weight <= 0 {
             return Err(VaultError::PositionNotFound);
         }
         // Apply weighting mode snapshotted at proposal creation time so that
