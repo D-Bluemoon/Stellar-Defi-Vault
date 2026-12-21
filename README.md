@@ -346,6 +346,15 @@ file, `2` on a usage/runtime error, and `0` otherwise — handy as a CI gate.
 same comparison helpers, so post-deployment checks and `vaultctl params diff`
 can never drift apart.
 
+For offline envelope signing with local keys, a Ledger, or unsigned output,
+see [Ledger signing with `vaultctl`](./docs/OPERATOR_LEDGER.md).
+
+## Reference indexer GraphQL API
+
+The read-only GraphQL API for positions, events, claims, and pool-stat
+time-series lives in [`packages/indexer-api`](./packages/indexer-api) and is
+documented in [`docs/INDEXER_GRAPHQL.md`](./docs/INDEXER_GRAPHQL.md).
+
 ## Reward Pool Runway Simulation
 
 [`scripts/runway-sim.ts`](./scripts/runway-sim.ts) projects when the reward

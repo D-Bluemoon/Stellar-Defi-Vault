@@ -2,6 +2,12 @@
 
 This document describes the lifecycle of a governance proposal, the `ProposalState` enum, and how to query the current state of any proposal.
 
+Contract-owned stake positions use their previous-ledger share checkpoint for
+governance stake weight. This prevents a caller contract from composing a
+deposit and vote in one ledger transaction; the current-ledger deposit only
+becomes eligible after a ledger boundary. Account-owned positions continue to
+use their live stake balance.
+
 ---
 
 ## Proposal lifecycle diagram

@@ -35,6 +35,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Check unlimited test-budget resets
+        run: bash scripts/check-unlimited-budget-resets.sh
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@${{ matrix.toolchain }}
 

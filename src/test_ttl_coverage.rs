@@ -31,7 +31,6 @@ impl<'a> TtlHarness<'a> {
     fn new(min_ttl: u32) -> Self {
         let env = Env::default();
         env.mock_all_auths();
-        env.budget().reset_unlimited();
         env.ledger().with_mut(|li| {
             li.min_temp_entry_ttl = min_ttl;
             li.min_persistent_entry_ttl = min_ttl;
