@@ -35,6 +35,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Check admin-power matrix
+        run: python scripts/render_admin_powers.py --check
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@${{ matrix.toolchain }}
 

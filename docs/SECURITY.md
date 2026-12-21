@@ -24,6 +24,25 @@ Flips the `Paused` flag back to `false`.
 
 **Emits:** `unpaused` event with the admin address.
 
+## Irreversible controls and guardrails
+
+`set_power_expiry(admin, power, expires_at, confirm)` schedules one of the
+published `AdminPower` categories to stop working at `expires_at`. The admin
+must pass `confirm = true`; an existing expiry can only be moved earlier.
+At the boundary ledger the guarded action reverts with `PowerExpired`.
+`get_power_schedule()` exposes all categories and returns `None` for powers
+without a schedule.
+
+Deployment-time `Bounds` cap the fee, reward rate, and absolute per-step pool
+cap change. `tighten_bounds` and its multisig action reject any increase to a
+bound. The guardrails are checked by direct setters and the supported proposal
+execution paths.
+
+Guardian authority can be rotated by an approved multisig `SetGuardian`
+action. `resign_guardian(guardian)` lets the current guardian leave the role;
+the admin's pause path remains available while the role is vacant, and
+guardian-only entrypoints return `NoGuardian`.
+
 ### `enter_withdraw_only_mode(admin)` / `exit_withdraw_only_mode(admin)`
 
 Switches the pool into, and back out of, withdraw-only mode.
