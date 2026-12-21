@@ -122,6 +122,10 @@ impl VaultContract {
     /// capability. Reverts with `Unauthorized` if the caller is not the
     /// configured guardian, and with `ContractStopped` if the pool has been
     /// permanently stopped (matching `pause()`'s own behavior).
+    ///
+    /// # Privacy
+    /// `message` is stored on-chain and emitted publicly; never include PII or
+    /// private contact details (see `docs/DATA_POLICY.md`).
     pub fn guardian_pause(
         env: Env,
         guardian: Address,

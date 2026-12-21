@@ -220,6 +220,14 @@ make event-snapshots       # regenerate event snapshots for review    — docs/E
 - [docs/adr/](docs/adr/README.md) — architecture decision records explaining why
   the rounding, storage, fee-routing, gating, and admin-transfer models are what
   they are.
+- [docs/DATA_POLICY.md](docs/DATA_POLICY.md) — no-PII-on-chain policy, field audit,
+  and off-chain operator data handling guidance.
+- [docs/GOVERNANCE_PROCESS.md](docs/GOVERNANCE_PROCESS.md) — human governance lifecycle,
+  guardian powers, stage-to-contract mapping, and [proposal template](docs/proposal-template.md).
+- [docs/VERIFY.md](docs/VERIFY.md) — verifying pool activity, events, admin/config
+  state, and Wasm hashes on Stellar block explorers and the Stellar CLI.
+- [docs/OPERATING.md](docs/OPERATING.md) — operator checklist for sizing and funding
+  the reward pool and planning/announcing reward-rate changes.
 
 ### Deploying to Testnet
 

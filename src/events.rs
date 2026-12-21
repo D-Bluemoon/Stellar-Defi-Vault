@@ -659,6 +659,10 @@ pub fn refill_alert(env: &Env, reward_balance: i128, ledgers_until_empty: u32, l
 }
 
 /// Emitted when the admin sets or updates the emergency contact string.
+///
+/// # Privacy
+/// Never pass personal phone numbers, personal emails, or PII in `contact`;
+/// use only a public alias or SHA-256 contact hash (`docs/DATA_POLICY.md`).
 pub fn emergency_contact_updated(env: &Env, admin: &Address, contact: &soroban_sdk::String) {
     let topics = (symbol_short!("emg_cnt"), admin);
     env.events()
