@@ -39,8 +39,9 @@ governance vote, claim, and exit steps in one transaction using a small action
 DSL. Composition coverage confirms direct donations do not increase internal
 share accounting, an empty strategy set cannot produce harvest proceeds, and
 an immediate claim cannot pay rewards that have not accrued. For contract-owned
-positions, governance stake weight is read from the previous ledger's share
-checkpoint, so a contract caller cannot deposit and vote in the same ledger.
+positions, governance stake weight is capped by both the current balance and
+the previous ledger's share checkpoint, so a contract caller cannot gain vote
+weight by depositing and voting in the same ledger or vote after exiting.
 Account-owned positions retain the existing live-balance behavior. The tests
 cover deposit/donate/harvest/exit, deposit/vote/exit, and deposit/claim/exit
 sequences.

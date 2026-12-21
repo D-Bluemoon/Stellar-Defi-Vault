@@ -138,12 +138,15 @@ pub fn proposal_config(env: &Env, proposal_id: u32) -> GovernanceSourceConfig {
 /// composition; account-owned positions retain the existing live-balance rule.
 pub fn stake_amount(env: &Env, user: &Address) -> Result<i128, VaultError> {
     let shares = if user.executable().is_some() {
-        match env.ledger().sequence().checked_sub(1) {
-            Some(previous_ledger) => {
+        let current_shares = balance::get_shares(env, user);
+        env.ledger()
+            .sequence()
+            .checked_sub(1)
+            .map(|previous_ledger| {
                 crate::balance_checkpoints::historical_balance(env, user, previous_ledger)
-            }
-            None => 0,
-        }
+                    .min(current_shares)
+            })
+            .unwrap_or(0)
     } else {
         balance::get_shares(env, user)
     };
