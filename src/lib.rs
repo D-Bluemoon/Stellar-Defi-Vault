@@ -70,6 +70,10 @@ pub mod upgrade_queue; // upgrader role + delayed, cancellable Wasm upgrades
 pub mod min_claim_amount; // minimum claim amount
 pub mod versioned; // versioned enum wrappers for persisted structs
 pub mod reward_rate_pipeline; // issue #1028 — ordered reward rate pipeline
+pub mod position_top_up; // issue #1045 — top up a locked position
+pub mod pool_outflow_cap; // issue #1042 — pool-wide rolling outflow cap
+pub mod price_twap; // issue #1041 — cumulative share-price oracle
+pub mod reserve_attestation; // issue #1040 — on-chain reserve attestations
 pub mod fee_engine; // issue #1029 — ordered fee engine
 pub mod fee_exemption; // issue #1053 — fee exemption list
 pub mod guardian_limits; // issue #1052 — guardian rate limiting
