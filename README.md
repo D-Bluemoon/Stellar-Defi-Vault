@@ -92,12 +92,43 @@ calls them:
   additional time delay. Admin recovery has its own delay. The timelock can be
   set to zero, so delayed actions are not an absolute guarantee.
 
+### Progressive admin-power expiries
+
+The admin can publish an irreversible expiry schedule. Each expiry can be
+shortened but not extended or removed; the capability is unavailable starting
+at the listed ledger. `None` means no expiry is configured.
+
+| Admin power | Expiry ledger |
+|---|---|
+| Economics (reward rates and fees) | `None` or `Some(ledger)` in `get_power_schedule()` |
+| Treasury | `None` or `Some(ledger)` in `get_power_schedule()` |
+| Emergency (pause and unpause) | `None` or `Some(ledger)` in `get_power_schedule()` |
+| Upgrade | `None` or `Some(ledger)` in `get_power_schedule()` |
+| Governance (proposal execution) | `None` or `Some(ledger)` in `get_power_schedule()` |
+| Access (guardian and role administration) | `None` or `Some(ledger)` in `get_power_schedule()` |
+| Migration | `None` or `Some(ledger)` in `get_power_schedule()` |
+
+`set_power_expiry(admin, power, expires_at, confirm)` requires `confirm = true`.
+Calls guarded by an expired capability revert with `PowerExpired`. The
+deployment's immutable `Bounds` also limits the maximum fee, reward rate, and
+per-step pool-cap change; `tighten_bounds` can only reduce those limits.
+
 The admin cannot withdraw another user's shares or principal through the normal
 withdrawal path: user withdrawals require the user's own authorization. Read
 the full function-by-function model, shutdown behavior, and failure scenarios
 in [`docs/SECURITY.md`](docs/SECURITY.md). This section and that document must
 be updated whenever an admin-gated function, role, or admin-controlled
 parameter is added or changed.
+
+The executable abuse simulations in
+[`src/test_admin_abuse_simulation.rs`](src/test_admin_abuse_simulation.rs) feed
+these bounds into the trust model:
+
+| Role | Worst-case calls exercised | Principal-safety result |
+| --- | --- | --- |
+| Admin | Fee ceilings, reward-rate ceiling, blocklist, pause, KYC, withdraw-only mode, rescue/treasury sweep, normal-path withdrawal auth | User shares cannot be withdrawn with admin-only auth. Unstake fees are capped at 20%; claim fees are capped at 5% and apply only to rewards. Blocked/KYC-blocked users can still exit to themselves. Paused users can recover principal via `emergency_withdraw`; withdraw-only exits are fee-free. Stake and reward tokens cannot be rescued or swept through the treasury. |
+| Guardian | `guardian_pause`, reward pause, upgrade cancellation, admin-only entrypoints | Guardian can freeze the pool or reward accrual and cancel a queued upgrade, but cannot unpause, enter withdraw-only mode, block addresses, set an upgrader, or rescue tokens. Principal remains recoverable by its owner, including through `emergency_withdraw` while paused. |
+| Upgrader | Immediate admin upgrade attempt, queued upgrade execution before the delay, admin-only entrypoints | Once an upgrader is configured, the immediate admin `upgrade_wasm` path is rejected. A queued upgrade cannot execute before `UPGRADE_DELAY_LEDGERS` (about two days), must be executed by the configured upgrader, and remains cancellable by the guardian or upgrader. The upgrader has no pause, blocklist, or rescue powers. |
 
 ## Getting Started
 
@@ -353,6 +384,15 @@ file, `2` on a usage/runtime error, and `0` otherwise — handy as a CI gate.
 [`scripts/verify-deployment.ts`](./scripts/verify-deployment.ts) imports the
 same comparison helpers, so post-deployment checks and `vaultctl params diff`
 can never drift apart.
+
+For offline envelope signing with local keys, a Ledger, or unsigned output,
+see [Ledger signing with `vaultctl`](./docs/OPERATOR_LEDGER.md).
+
+## Reference indexer GraphQL API
+
+The read-only GraphQL API for positions, events, claims, and pool-stat
+time-series lives in [`packages/indexer-api`](./packages/indexer-api) and is
+documented in [`docs/INDEXER_GRAPHQL.md`](./docs/INDEXER_GRAPHQL.md).
 
 ## Reward Pool Runway Simulation
 

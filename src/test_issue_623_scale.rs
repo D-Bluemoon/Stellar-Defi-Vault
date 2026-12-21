@@ -64,6 +64,7 @@ impl<'a> Fixture<'a> {
     fn new() -> Self {
         let env = Env::default();
         env.mock_all_auths();
+        // budget-ok: seed a large registry without measuring fixture setup.
         env.budget().reset_unlimited();
         env.ledger().with_mut(|li| {
             li.min_temp_entry_ttl = 10_000_000;
@@ -93,6 +94,7 @@ impl<'a> Fixture<'a> {
     fn seed_new_depositor(&self, amount: i128) -> Address {
         let user = Address::generate(&self.env);
         self.token_admin.mint(&user, &amount);
+        // budget-ok: isolate scale setup from the operation being measured.
         self.env.budget().reset_unlimited();
         self.vault.stake(&user, &amount, &0);
         user
@@ -108,6 +110,7 @@ impl<'a> Fixture<'a> {
     /// Runs `f` under a freshly reset budget and returns the CPU-instruction
     /// cost of exactly that call, isolated from setup cost.
     fn measure(&self, f: impl FnOnce()) -> u64 {
+        // budget-ok: measure CPU cost even when the stress case exceeds limits.
         self.env.budget().reset_unlimited();
         f();
         self.env.budget().cpu_instruction_cost()

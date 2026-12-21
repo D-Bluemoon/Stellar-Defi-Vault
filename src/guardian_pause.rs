@@ -26,7 +26,9 @@
 //! `DataKey` sits at Soroban's 50-variant cap, so the guardian address is
 //! kept under a raw `Symbol`-keyed instance entry, matching `balance.rs`.
 
-use soroban_sdk::{contractimpl, symbol_short, Address, Env, String, Symbol};
+use soroban_sdk::{
+    contracterror, contractimpl, symbol_short, Address, Env, String, Symbol,
+};
 
 use crate::admin;
 use crate::balance;
@@ -41,27 +43,67 @@ pub(crate) fn get_guardian(env: &Env) -> Option<Address> {
     env.storage().instance().get(&GUARDIAN_KEY)
 }
 
+pub(crate) fn set_guardian_inner(env: &Env, guardian: Option<&Address>) {
+    let previous = get_guardian(env);
+    if let Some(next) = guardian {
+        env.storage().instance().set(&GUARDIAN_KEY, next);
+    } else {
+        env.storage().instance().remove(&GUARDIAN_KEY);
+    }
+    env.events().publish(
+        (Symbol::new(env, "guardian_changed"),),
+        (previous, guardian.cloned(), env.ledger().sequence()),
+    );
+}
+
+/// Errors for guardian-only operations.
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum GuardianError {
+    Unauthorized = 1,
+    NoGuardian = 2,
+    ContractStopped = 3,
+    MessageTooLong = 4,
+}
+
 #[contractimpl]
 impl VaultContract {
     /// Set (or replace) the guardian address. Admin only.
     pub fn set_guardian(env: Env, guardian: Address) -> Result<(), VaultError> {
         admin::require_admin(&env)?;
-
-        env.storage().instance().set(&GUARDIAN_KEY, &guardian);
-        env.events().publish(
-            (symbol_short!("grd_set"),),
-            (guardian, env.ledger().sequence()),
+        crate::progressive_decentralization::require_power(
+            &env,
+            crate::progressive_decentralization::AdminPower::Access,
         );
+        set_guardian_inner(&env, Some(&guardian));
         Ok(())
     }
 
     /// Remove the guardian role entirely. Admin only.
     pub fn remove_guardian(env: Env) -> Result<(), VaultError> {
         admin::require_admin(&env)?;
+        crate::progressive_decentralization::require_power(
+            &env,
+            crate::progressive_decentralization::AdminPower::Access,
+        );
+        set_guardian_inner(&env, None);
+        Ok(())
+    }
 
-        env.storage().instance().remove(&GUARDIAN_KEY);
-        env.events()
-            .publish((symbol_short!("grd_rm"),), env.ledger().sequence());
+    /// Allow the current guardian to vacate the role without admin involvement.
+    pub fn resign_guardian(env: Env, guardian: Address) -> Result<(), GuardianError> {
+        guardian.require_auth();
+        match get_guardian(&env) {
+            None => return Err(GuardianError::NoGuardian),
+            Some(current) if current != guardian => return Err(GuardianError::Unauthorized),
+            Some(_) => {}
+        }
+        set_guardian_inner(&env, None);
+        env.events().publish(
+            (Symbol::new(&env, "guardian_resigned"),),
+            (guardian, env.ledger().sequence()),
+        );
         Ok(())
     }
 
@@ -88,12 +130,12 @@ impl VaultContract {
         env: Env,
         guardian: Address,
         message: String,
-    ) -> Result<(), VaultError> {
+    ) -> Result<(), GuardianError> {
         guardian.require_auth();
 
-        let configured = crate::guardian_pause::get_guardian(&env).ok_or(VaultError::NotInitialized)?;
+        let configured = get_guardian(&env).ok_or(GuardianError::NoGuardian)?;
         if configured != guardian {
-            return Err(VaultError::Unauthorized);
+            return Err(GuardianError::Unauthorized);
         }
         if env
             .storage()
@@ -101,10 +143,10 @@ impl VaultContract {
             .get(&DataKey::Stopped)
             .unwrap_or(false)
         {
-            return Err(VaultError::ContractStopped);
+            return Err(GuardianError::ContractStopped);
         }
         if message.len() > MAX_PAUSE_MESSAGE_LEN {
-            return Err(VaultError::DescriptionTooLong);
+            return Err(GuardianError::MessageTooLong);
         }
 
         env.storage().instance().set(&DataKey::Paused, &true);

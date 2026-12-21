@@ -92,6 +92,8 @@ pub enum PauseMaskError {
     /// A forced unpause recently happened; raising the pause is blocked for
     /// the cooldown (same rule as `pause()`).
     RepauseBlocked = 5,
+    /// No guardian is configured for this guardian-only operation.
+    NoGuardian = 6,
 }
 
 impl From<VaultError> for PauseMaskError {
@@ -186,7 +188,11 @@ impl VaultContract {
             return Err(PauseMaskError::InvalidMask);
         }
         let is_admin = admin::get_admin(&env)? == caller;
-        let is_guardian = crate::guardian_pause::get_guardian(&env).as_ref() == Some(&caller);
+        let configured_guardian = crate::guardian_pause::get_guardian(&env);
+        if !is_admin && configured_guardian.is_none() {
+            return Err(PauseMaskError::NoGuardian);
+        }
+        let is_guardian = configured_guardian.as_ref() == Some(&caller);
         if !is_admin && !is_guardian {
             return Err(PauseMaskError::Unauthorized);
         }

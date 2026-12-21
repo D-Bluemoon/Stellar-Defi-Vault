@@ -22,7 +22,8 @@
   "scripts": {
     "generate": "node generate.mjs",
     "build": "tsc -p tsconfig.json",
-    "docs": "typedoc --tsconfig tsconfig.json --out docs src/index.ts"
+    "docs": "typedoc --tsconfig tsconfig.json --out docs src/index.ts",
+    "typecheck": "tsc -p tsconfig.test.json --noEmit"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "14.5.0",

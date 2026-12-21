@@ -206,7 +206,7 @@ function buildTree(leaves: Buffer[]): Tree {
 
   while (levels[levels.length - 1].length > 1) {
     const prev = levels[levels.length - 1];
-    let next: Buffer[] = [];
+    const next: Buffer[] = [];
     for (let i = 0; i < prev.length; i += 2) {
       next.push(hashPair(prev[i], prev[i + 1]));
     }
