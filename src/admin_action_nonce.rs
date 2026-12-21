@@ -106,6 +106,15 @@ impl VaultContract {
         match action {
             AdminAction::SetRewardRate => {
                 let rate_bps = decode_u32(&params).ok_or(VaultError::InvalidRate)?;
+                crate::progressive_decentralization::require_power(
+                    &env,
+                    crate::progressive_decentralization::AdminPower::Economics,
+                );
+                if rate_bps > balance::MAX_RATE_BPS
+                    || rate_bps > crate::governance_bounds::get(&env).max_reward_rate_bps
+                {
+                    return Err(VaultError::RateTooHigh);
+                }
                 balance::set_reward_rate_bps(&env, rate_bps);
             }
             AdminAction::SetLockPeriod => {

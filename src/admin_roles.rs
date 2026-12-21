@@ -75,6 +75,12 @@ fn load_roles(env: &Env) -> Result<AdminRoles, RoleError> {
 /// Requires `caller`'s auth and that they are the admin or hold `role`.
 fn authorize(env: &Env, caller: &Address, role: Role) -> Result<(), RoleError> {
     caller.require_auth();
+    let power = match role {
+        Role::Treasurer => crate::progressive_decentralization::AdminPower::Treasury,
+        Role::Pauser => crate::progressive_decentralization::AdminPower::Emergency,
+        Role::Rater => crate::progressive_decentralization::AdminPower::Economics,
+    };
+    crate::progressive_decentralization::require_power(env, power);
     if *caller == admin::get_admin(env).map_err(|_| RoleError::NotInitialized)? {
         return Ok(());
     }
@@ -117,6 +123,10 @@ impl VaultContract {
         if admin != admin::get_admin(&env).map_err(|_| RoleError::NotInitialized)? {
             return Err(RoleError::Unauthorized);
         }
+        crate::progressive_decentralization::require_power(
+            &env,
+            crate::progressive_decentralization::AdminPower::Access,
+        );
         env.storage().instance().set(
             &ROLES_KEY,
             &AdminRoles {
@@ -142,6 +152,9 @@ impl VaultContract {
     pub fn set_reward_rate(env: Env, caller: Address, rate_bps: u32) -> Result<(), RoleError> {
         authorize(&env, &caller, Role::Treasurer)?;
         if rate_bps > balance::MAX_RATE_BPS {
+            return Err(RoleError::InvalidValue);
+        }
+        if rate_bps > crate::governance_bounds::get(&env).max_reward_rate_bps {
             return Err(RoleError::InvalidValue);
         }
         crate::vault_extensions_538_541::clear_rate_ramp(&env);

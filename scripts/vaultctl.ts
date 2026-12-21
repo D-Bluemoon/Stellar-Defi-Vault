@@ -716,6 +716,9 @@ function parseArgs(argv: string[]): ParsedArgs {
       case "--i-understand":
         args.iUnderstand = true;
         break;
+      case "--unsigned":
+        args.unsigned = true;
+        break;
       default:
         throw new Error(`Unknown argument: ${flag}`);
     }
@@ -771,6 +774,7 @@ Options (or the matching environment variable):
   --path <derivation-path>    Ledger path (default: 44'/148'/0')
   --dry-run                   Simulate writes but never submit
   --i-understand              Required to submit a mainnet write
+  --unsigned                  Build without submitting (used with tx build)
   --json                      Output JSON instead of a table (--format json)
   -h, --help                  Show this help
 
@@ -861,6 +865,13 @@ function run(args: ParsedArgs): number {
   }
 
   switch (args.command) {
+    case "tx": {
+      if (args.positionals[0] !== "build" || !args.unsigned) {
+        console.error("Usage: vaultctl tx build <command> [args] --unsigned");
+        return 2;
+      }
+      return cmdTxBuild(ctx, args.positionals[1] ?? "", args.positionals.slice(2));
+    }
     case "status":
       return cmdStatus(ctx);
     case "solvency":

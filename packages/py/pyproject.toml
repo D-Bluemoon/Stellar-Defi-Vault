@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools==75.8.0", "wheel==0.45.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stellar-defi-vault-analytics"
+version = "1.0.0"
+description = "Typed Python analytics client for Stellar DeFi Vault"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "stellar-sdk==17.0.2",
+  "pandas==2.2.3",
+]
+
+[project.optional-dependencies]
+test = [
+  "pytest==8.3.3",
+]
+notebook = [
+  "matplotlib==3.9.2",
+  "jupyterlab==4.2.5",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["stellar_defi_vault*"]
