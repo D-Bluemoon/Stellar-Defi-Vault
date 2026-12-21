@@ -1,0 +1,14 @@
+[package]
+name = "stellar-defi-vault-client"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.94"
+license = "MIT"
+description = "No_std Soroban client for the Stellar DeFi Vault"
+repository = "https://github.com/Rickyy1017/Stellar-Defi-Vault"
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+soroban-sdk = "=29.0.1"

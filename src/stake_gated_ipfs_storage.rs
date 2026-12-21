@@ -97,6 +97,10 @@ impl VaultContract {
     /// Requires `min_stake`; `hash` is nonempty and limited to `MAX_HASH_LEN`
     /// bytes and `description` to `MAX_DESC_LEN` bytes. Exceeding either cap
     /// returns `InvalidRate` / `DescriptionTooLong`, respectively.
+    ///
+    /// # Privacy
+    /// `hash` and `description` are public and permanent on-chain; never pin
+    /// unencrypted PII or include personal data in `description` (`docs/DATA_POLICY.md`).
     pub fn pin_ipfs_hash(
         env: Env,
         user: Address,
@@ -150,6 +154,9 @@ impl VaultContract {
 
     /// Remove a previously pinned IPFS hash; `hash` is limited to
     /// `MAX_HASH_LEN` bytes (`InvalidRate` otherwise).
+    ///
+    /// Note: unpinning only removes the current storage entry; prior ledger
+    /// history remains public (`docs/DATA_POLICY.md`).
     pub fn unpin_ipfs_hash(env: Env, user: Address, hash: String) -> Result<(), VaultError> {
         user.require_auth();
         if hash.len() == 0 || hash.len() > MAX_HASH_LEN {

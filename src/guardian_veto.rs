@@ -97,6 +97,8 @@ pub enum GuardianVetoError {
     AlreadyVetoed = 7,
     /// The admin-configured veto-use budget has been spent.
     VetoLimitReached = 8,
+    /// There is no guardian configured.
+    NoGuardian = 9,
 }
 
 /// The configured execution delay, in ledgers.
@@ -196,6 +198,9 @@ impl VaultContract {
         reason_hash: BytesN<32>,
     ) -> Result<(), GuardianVetoError> {
         guardian.require_auth();
+        if crate::guardian_pause::get_guardian(&env).is_none() {
+            return Err(GuardianVetoError::NoGuardian);
+        }
         if !Self::is_guardian(env.clone(), guardian.clone()) {
             return Err(GuardianVetoError::Unauthorized);
         }

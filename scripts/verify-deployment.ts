@@ -101,6 +101,8 @@ function printResults(results: VerificationResult[]): boolean {
     console.log(`\n❌ ${total - passed} check(s) failed!`);
   }
 
+  console.log("\nFor block-explorer walkthroughs, event checks, and Wasm hash verification, see docs/VERIFY.md.");
+
   return passed === total;
 }
 

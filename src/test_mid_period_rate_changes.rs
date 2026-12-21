@@ -24,7 +24,6 @@ impl<'a> Fixture<'a> {
     fn new(initial_rate_bps: u32) -> Self {
         let env = Env::default();
         env.mock_all_auths();
-        env.budget().reset_unlimited();
         env.ledger().with_mut(|li| {
             li.sequence_number = 1_000;
             li.min_temp_entry_ttl = 10_000_000;

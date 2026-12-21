@@ -1,6 +1,9 @@
 use soroban_sdk::{contractclient, Address, BytesN, Env, String, Vec};
 use crate::errors::VaultError;
 use crate::vault::{MigrationExport, PauseReason, RateChange, SharePriceSnapshot};
+use crate::governance_bounds::{Bounds, BoundsError};
+use crate::guardian_pause::GuardianError;
+use crate::progressive_decentralization::{AdminPower, PowerError};
 
 #[contractclient(name = "IStakingPoolClient")]
 pub trait IStakingPool {
@@ -153,4 +156,29 @@ pub trait VaultTrait {
 
     /// Admin: deposit yield tokens into the reward pool.
     fn add_yield(env: Env, admin_addr: Address, amount: i128) -> Result<(), VaultError>;
+
+    /// Irreversibly set or shorten the expiry of an admin capability.
+    fn set_power_expiry(
+        env: Env,
+        admin_addr: Address,
+        power: AdminPower,
+        expires_at: u32,
+        confirm: bool,
+    ) -> Result<(), PowerError>;
+
+    /// Query the expiry schedule for all admin capabilities.
+    fn get_power_schedule(env: Env) -> Vec<(AdminPower, Option<u32>)>;
+
+    /// Read the immutable deployment guardrails.
+    fn get_bounds(env: Env) -> Bounds;
+
+    /// Tighten deployment guardrails; proposals may execute the same action.
+    fn tighten_bounds(
+        env: Env,
+        admin_addr: Address,
+        new_bounds: Bounds,
+    ) -> Result<(), BoundsError>;
+
+    /// Vacate the guardian role with the current guardian's authorization.
+    fn resign_guardian(env: Env, guardian: Address) -> Result<(), GuardianError>;
 }

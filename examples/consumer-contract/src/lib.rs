@@ -15,46 +15,7 @@
 #![no_std]
 
 use soroban_sdk::{contract, contractimpl, Address, Env};
-
-// Cross-contract client generated from the vault's IStakingPool trait.
-// In a real project this would be imported from the vault crate or from a
-// generated bindings package.
-mod vault_interface {
-    use soroban_sdk::{contractclient, Address, Env};
-
-    /// Minimal read interface shared by staking-pool integrators.
-    #[contractclient(name = "VaultClient")]
-    pub trait VaultInterface {
-        /// Shares held by `user`.  No auth required.
-        fn shares_of(env: Env, user: Address) -> i128;
-
-        /// Accrued but unclaimed reward for `user`.  No auth required.
-        fn calc_pending_reward(env: Env, user: Address) -> i128;
-
-        /// Total token balance staked across all users.  No auth required.
-        fn total_staked(env: Env) -> i128;
-
-        /// Whether the vault is currently paused.  No auth required.
-        fn is_paused(env: Env) -> bool;
-
-        /// Simulate minting: returns how many shares `amount` tokens would
-        /// produce at the current pool ratio.  No auth required.
-        fn preview_deposit(env: Env, amount: i128) -> i128;
-
-        /// Simulate burning: returns how many tokens `shares` would redeem
-        /// at the current pool ratio.  No auth required.
-        fn preview_redeem(env: Env, shares: i128) -> i128;
-
-        /// Stake `amount` tokens on behalf of `user`, minting shares.
-        ///
-        /// # Authorization
-        /// `user` must sign this call (or authorise this contract to act on
-        /// their behalf via the Soroban auth sub-invocation tree).
-        fn stake(env: Env, user: Address, amount: i128) -> i128;
-    }
-}
-
-use vault_interface::VaultClient;
+use stellar_defi_vault_client::VaultClient;
 
 /// A simple lending-market / aggregator contract that integrates with the vault.
 #[contract]
@@ -73,7 +34,7 @@ impl ConsumerContract {
         let client = VaultClient::new(&env, &vault);
         let shares = client.shares_of(&user);
         let token_value = if shares > 0 {
-            client.preview_redeem(&shares)
+            client.preview_redeem(&shares).unwrap()
         } else {
             0
         };
@@ -86,7 +47,7 @@ impl ConsumerContract {
     /// None — pure read call.
     pub fn pending_reward(env: Env, vault: Address, user: Address) -> i128 {
         let client = VaultClient::new(&env, &vault);
-        client.calc_pending_reward(&user)
+        client.calc_pending_reward(&user).unwrap()
     }
 
     // ── Preview helpers ───────────────────────────────────────────────────────
@@ -108,7 +69,7 @@ impl ConsumerContract {
     /// None — pure read call.
     pub fn simulate_redeem(env: Env, vault: Address, shares: i128) -> i128 {
         let client = VaultClient::new(&env, &vault);
-        client.preview_redeem(&shares)
+        client.preview_redeem(&shares).unwrap()
     }
 
     // ── Deposit-on-behalf flow ────────────────────────────────────────────────
@@ -134,7 +95,7 @@ impl ConsumerContract {
         // the user's signature at this level so callers know what to provide.
         user.require_auth();
 
-        client.stake(&user, &amount)
+        client.stake(&user, &amount).unwrap()
     }
 
     /// Same as `deposit_for_user` but reverts if the actual shares minted
@@ -154,7 +115,7 @@ impl ConsumerContract {
 
         user.require_auth();
 
-        let shares = client.stake(&user, &amount);
+        let shares = client.stake(&user, &amount).unwrap();
         assert!(shares >= min_shares_out, "slippage: shares below minimum");
         shares
     }

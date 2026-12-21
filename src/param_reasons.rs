@@ -85,6 +85,10 @@ impl VaultContract {
     ///
     /// # Events
     /// - `params_updated` with `(admin, "reward_rate_bps", old, new, reason, ledger)`.
+    ///
+    /// # Privacy
+    /// `reason` is stored in the parameter log and emitted publicly; never
+    /// include PII or personal contact info (see `docs/DATA_POLICY.md`).
     pub fn set_reward_rate_bps_with_reason(
         env: Env,
         admin: Address,
@@ -111,6 +115,10 @@ impl VaultContract {
     ///
     /// # Events
     /// - `params_updated` with `(admin, "unstake_fee_bps", old, new, reason, ledger)`.
+    ///
+    /// # Privacy
+    /// `reason` is stored in the parameter log and emitted publicly; never
+    /// include PII or personal contact info (see `docs/DATA_POLICY.md`).
     pub fn set_unstake_fee_bps_with_reason(
         env: Env,
         admin: Address,
@@ -135,6 +143,10 @@ impl VaultContract {
     ///
     /// # Events
     /// - `params_updated` with `(admin, "claim_fee_bps", old, new, reason, ledger)`.
+    ///
+    /// # Privacy
+    /// `reason` is stored in the parameter log and emitted publicly; never
+    /// include PII or personal contact info (see `docs/DATA_POLICY.md`).
     pub fn set_claim_fee_bps_with_reason(
         env: Env,
         admin: Address,
@@ -159,6 +171,10 @@ impl VaultContract {
     ///
     /// # Events
     /// - `params_updated` with `(admin, "max_deposit_cap", old, new, reason, ledger)`.
+    ///
+    /// # Privacy
+    /// `reason` is stored in the parameter log and emitted publicly; never
+    /// include PII or personal contact info (see `docs/DATA_POLICY.md`).
     pub fn set_max_deposit_cap_with_reason(
         env: Env,
         admin: Address,
@@ -184,6 +200,10 @@ impl VaultContract {
     ///
     /// # Events
     /// - `params_updated` with `(admin, "claim_cap", old, new, reason, ledger)`.
+    ///
+    /// # Privacy
+    /// `reason` is stored in the parameter log and emitted publicly; never
+    /// include PII or personal contact info (see `docs/DATA_POLICY.md`).
     pub fn set_claim_cap_with_reason(
         env: Env,
         admin: Address,
@@ -210,6 +230,10 @@ impl VaultContract {
     ///
     /// # Events
     /// - `params_updated` with `(admin, "min_claim_amount", old, new, reason, ledger)`.
+    ///
+    /// # Privacy
+    /// `reason` is stored in the parameter log and emitted publicly; never
+    /// include PII or personal contact info (see `docs/DATA_POLICY.md`).
     pub fn set_min_claim_amount_with_reason(
         env: Env,
         admin: Address,
@@ -235,6 +259,10 @@ impl VaultContract {
     ///
     /// # Events
     /// - `params_updated` with `(admin, "vesting_period", old, new, reason, ledger)`.
+    ///
+    /// # Privacy
+    /// `reason` is stored in the parameter log and emitted publicly; never
+    /// include PII or personal contact info (see `docs/DATA_POLICY.md`).
     pub fn set_vesting_period_with_reason(
         env: Env,
         admin: Address,

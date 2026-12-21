@@ -4,6 +4,7 @@ import { VarialModule } from "@creit.tech/stellar-wallets-kit/modules/varial";
 import { xBullModule } from "@creit.tech/stellar-wallets-kit/modules/xbull";
 import { StellarWalletsKit } from "@creit.tech/stellar-wallets-kit/sdk";
 import { Keypair, Networks, StrKey, Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
+import { t, translatePage } from "./i18n";
 import { buildAndSubmitDeposit } from "./sponsor-mode";
 
 const passphrase = import.meta.env.VITE_STELLAR_NETWORK_PASSPHRASE?.trim() || Networks.TESTNET;
@@ -21,6 +22,8 @@ const sponsorUrl = document.querySelector<HTMLInputElement>("#sponsor-url")!;
 const status = document.querySelector("#status")!;
 let address: string | undefined;
 
+translatePage();
+
 StellarWalletsKit.init({ modules: [new VarialModule(), new LobstrModule(), new xBullModule(), new AlbedoModule()] });
 const moduleNetwork = Object.values(Networks).find((network) => network === passphrase);
 if (moduleNetwork) StellarWalletsKit.setNetwork(moduleNetwork);
@@ -36,7 +39,7 @@ async function assertWalletNetwork() {
     throw error;
   });
   if (current && current.networkPassphrase !== passphrase) {
-    throw new Error("Switch your wallet to the configured Stellar network and try again.");
+    throw new Error(t("error.walletNetwork"));
   }
 }
 
@@ -51,9 +54,9 @@ wallet.addEventListener("click", async () => {
     address = connected.address;
     walletAddress.textContent = address;
   } catch (error) {
-    status.textContent = error instanceof Error ? error.message : "Wallet connection was canceled or unavailable.";
+    status.textContent = error instanceof Error ? error.message : t("error.walletConnect");
   } finally {
-    wallet.textContent = address ? "Change wallet" : "Connect wallet";
+    wallet.textContent = address ? t("wallet.change") : t("wallet.connect");
     wallet.disabled = false;
     deposit.disabled = !address;
   }
@@ -71,15 +74,15 @@ form.addEventListener("submit", async (event) => {
   const contractId = contract.value.trim();
   const amount = BigInt(input.value);
   if (!rpcUrl || !moduleNetwork) {
-    status.textContent = "Configure a supported Stellar network and its RPC URL.";
+    status.textContent = t("error.network");
     return;
   }
   if (!StrKey.isValidContract(contractId) || amount <= 0n || amount >= 2n ** 127n) {
-    status.textContent = "Enter a valid vault contract ID and a positive amount in token base units.";
+    status.textContent = t("error.input");
     return;
   }
   wallet.disabled = deposit.disabled = true;
-  status.textContent = "Preparing deposit…";
+  status.textContent = t("status.preparing");
   try {
     await assertWalletNetwork();
     const result = await buildAndSubmitDeposit({
@@ -87,10 +90,10 @@ form.addEventListener("submit", async (event) => {
       sponsorshipMode: sponsor.checked ? "fee-bump" : "none",
       sponsorEndpoint: sponsor.checked ? sponsorUrl.value.trim() : undefined,
       async signTransaction(unsignedXdr) {
-        status.textContent = "Approve the deposit in your wallet.";
+        status.textContent = t("status.approve");
         const { signedTxXdr } = await StellarWalletsKit.signTransaction(unsignedXdr, {
           address: user, networkPassphrase: passphrase,
-        }).catch(() => { throw new Error("Signature was declined or unavailable. Check the wallet and try again."); });
+        }).catch(() => { throw new Error(t("error.declined")); });
         const unsigned = TransactionBuilder.fromXdr(unsignedXdr, passphrase);
         const signed = TransactionBuilder.fromXdr(signedTxXdr, passphrase);
         const expectedHash = unsigned.hash();
@@ -98,15 +101,15 @@ form.addEventListener("submit", async (event) => {
         if (!(signed instanceof Transaction) ||
             !signed.hash().every((byte, index) => byte === expectedHash[index]) ||
             !signed.signatures.some((signature) => signer.verify(expectedHash, signature.signature))) {
-          throw new Error("The wallet returned a signature for a different account, transaction, or network.");
+          throw new Error(t("error.mismatch"));
         }
-        status.textContent = "Submitting deposit…";
+        status.textContent = t("status.submitting");
         return signedTxXdr;
       },
     });
-    status.textContent = `Submitted transaction ${result.hash}`;
+    status.textContent = t("status.submitted", { hash: result.hash });
   } catch (error) {
-    status.textContent = error instanceof Error ? error.message : "Deposit failed. Check the wallet and try again.";
+    status.textContent = error instanceof Error ? error.message : t("error.deposit");
   } finally {
     wallet.disabled = deposit.disabled = false;
   }

@@ -102,6 +102,10 @@ impl VaultContract {
     /// Any staker with an active position can submit. The content is
     /// identified by its hash â€” the contract never stores actual content.
     /// Reverts if 100 open items already exist.
+    ///
+    /// # Privacy
+    /// `content_hash` is public and permanent on-chain; pass only a digest
+    /// (never raw text or PII) — see `docs/DATA_POLICY.md`.
     pub fn submit_content(
         env: Env,
         user: Address,

@@ -4,16 +4,22 @@
     "dockerfile": "Dockerfile",
     "args": {
       "RUST_TOOLCHAIN": "1.94.0",
-      "STELLAR_CLI_VERSION": "28.1.0"
+      "STELLAR_CLI_VERSION": "28.1.0",
+      "NODE_VERSION": "22.14.0"
     }
   },
   "remoteUser": "vscode",
   "customizations": {
     "vscode": {
-      "extensions": ["rust-lang.rust-analyzer", "tamasfe.even-better-toml"]
+      "extensions": [
+        "rust-lang.rust-analyzer",
+        "tamasfe.even-better-toml",
+        "dbaeumer.vscode-eslint",
+        "esbenp.prettier-vscode"
+      ]
     }
   },
-  "postCreateCommand": "rustc --version && cargo --version && stellar --version && rustup target list --installed && pip install --user pre-commit && pre-commit install",
+  "postCreateCommand": "rustc --version && cargo --version && stellar --version && rustup target list --installed && pip install --user pre-commit && pre-commit install && node --version && npm --version",
   "mounts": [
     "source=stellar-defi-vault-cargo-registry,target=/usr/local/cargo/registry,type=volume"
   ]

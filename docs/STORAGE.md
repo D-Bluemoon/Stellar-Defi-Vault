@@ -57,6 +57,9 @@ power-decay layer... so inactivity [decay applies]"), not a collision.
 
 | Module | Keys (type) |
 | --- | --- |
+| `governance_bounds` | `"gov_bound"`=instance |
+| `progressive_decentralization` | `"pwr_exp"`=instance tuple by `AdminPower` |
+| `guardian_pause` | `"guardian"`=instance |
 | `activity_log` | `"act_log"`=persistent |
 | `admin_action_nonce` | `"adm_nonce"`=persistent |
 | `admin_recovery` | `"adm_rec"`=instance |

@@ -22,7 +22,6 @@ impl<'a> Fixture<'a> {
     fn new() -> Self {
         let env = Env::default();
         env.mock_all_auths();
-        env.budget().reset_unlimited();
         let admin = Address::generate(&env);
         let alice = Address::generate(&env);
         let token_id = env.register_stellar_asset_contract(admin.clone());
