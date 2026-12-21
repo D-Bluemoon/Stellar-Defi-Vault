@@ -159,7 +159,11 @@ impl VaultContract {
     /// - Topic `("upg_cncl",)` with data `(caller, wasm_hash, ledger_sequence)`.
     pub fn cancel_upgrade(env: Env, caller: Address) -> Result<(), UpgradeError> {
         let is_upgrader = get_upgrader(&env).as_ref() == Some(&caller);
-        let is_guardian = crate::guardian_pause::get_guardian(&env).as_ref() == Some(&caller);
+        let configured_guardian = crate::guardian_pause::get_guardian(&env);
+        if !is_upgrader && configured_guardian.is_none() {
+            return Err(UpgradeError::NoGuardian);
+        }
+        let is_guardian = configured_guardian.as_ref() == Some(&caller);
         if !is_upgrader && !is_guardian {
             return Err(UpgradeError::Unauthorized);
         }

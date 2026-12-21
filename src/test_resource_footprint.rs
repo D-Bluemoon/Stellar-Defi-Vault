@@ -49,6 +49,7 @@ impl<'a> Fixture<'a> {
     fn new() -> Self {
         let env = Env::default();
         env.mock_all_auths();
+        // budget-ok: build the large fixture before resetting to real limits for the measured call.
         env.budget().reset_unlimited();
         env.ledger().with_mut(|li| {
             li.min_temp_entry_ttl = 10_000_000;
@@ -76,6 +77,7 @@ impl<'a> Fixture<'a> {
         for _ in 0..n {
             let user = Address::generate(&self.env);
             self.token_admin.mint(&user, &1_000);
+            // budget-ok: seed stress data; the footprint assertion resets to the default budget.
             self.env.budget().reset_unlimited();
             self.vault.stake(&user, &1_000, &0);
         }

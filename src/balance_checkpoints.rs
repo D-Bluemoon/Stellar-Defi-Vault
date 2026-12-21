@@ -124,6 +124,11 @@ fn balance_in(history: &Vec<Checkpoint>, ledger: u32) -> i128 {
     find(history, ledger).map(|c| c.balance).unwrap_or(0)
 }
 
+/// Return a user's recorded shares at a ledger without requiring a contract call.
+pub fn historical_balance(env: &Env, user: &Address, ledger: u32) -> i128 {
+    balance_in(&user_history(env, user), ledger)
+}
+
 fn cumulative_in(history: &Vec<Checkpoint>, ledger: u32) -> i128 {
     match find(history, ledger) {
         Some(c) => c.cumulative.saturating_add(
@@ -206,7 +211,7 @@ impl VaultContract {
     /// - `EpochNotFinalized`: `ledger` is in the future.
     pub fn balance_at(env: Env, user: Address, ledger: u32) -> Result<i128, VaultError> {
         require_past(&env, ledger)?;
-        Ok(balance_in(&user_history(&env, &user), ledger))
+        Ok(historical_balance(&env, &user, ledger))
     }
 
     /// Read-only: the pool's total shares as of `ledger`.

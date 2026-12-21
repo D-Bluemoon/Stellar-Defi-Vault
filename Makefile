@@ -77,6 +77,12 @@ event-snapshots-check:
 event-snapshots:
 	INSTA_UPDATE=always cargo test --features testutils test_event_snapshots
 
+admin-powers:
+	python scripts/render_admin_powers.py
+
+admin-powers-check:
+	python scripts/render_admin_powers.py --check
+
 # ── Fuzzing (issue #661). See fuzz/README.md ────────────────────────────────
 
 # Fast check that the fuzz targets still compile (no nightly/libFuzzer needed).

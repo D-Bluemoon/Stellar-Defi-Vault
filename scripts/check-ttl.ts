@@ -18,7 +18,7 @@ interface CheckTtlOptions {
 }
 
 export async function checkStorageTtl(options: CheckTtlOptions): Promise<number> {
-  const server = new rpc.Server(options.rpcUrl);
+  const _server = new rpc.Server(options.rpcUrl);
 
   console.log(`Checking instance storage TTL for contract ${options.contractId}...`);
   // Simulated fetch of remaining TTL from RPC response
