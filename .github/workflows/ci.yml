@@ -13,6 +13,51 @@ env:
   INSTA_UPDATE: no
 
 jobs:
+  cargo-generate-template:
+    name: Generated pool template
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.94.0
+        with:
+          targets: wasm32v1-none
+      - name: Install cargo-generate
+        run: cargo install --locked cargo-generate
+      - name: Generate and validate a pool project
+        env:
+          PROJECTS: ${{ runner.temp }}/generated-projects
+        run: |
+          cargo generate --path template \
+            --name generated-pool \
+            --destination "$PROJECTS" \
+            --define pool_name=generated-pool \
+            --define token=CBIELNK6Q7UC6VGPQ5RBRVHY5TZGSGHY5XKGRPBTVTTBR5OJQXGCN6HJ5 \
+            --define network=testnet
+          GENERATED="$PROJECTS/generated-pool"
+          python3 "$GENERATED/scripts/validate-config.py" "$GENERATED/config/pool.toml"
+          cargo generate-lockfile --manifest-path "$GENERATED/Cargo.toml"
+          cargo test --locked --manifest-path "$GENERATED/Cargo.toml" --features testutils
+          cargo build --locked --manifest-path "$GENERATED/Cargo.toml" --target wasm32v1-none --release
+
+  vault-client:
+    name: Vault client bindings
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.94.0
+        with:
+          targets: wasm32v1-none
+      - name: Install Stellar CLI
+        run: cargo install --locked stellar-cli --version 26.0.0
+      - name: Build contract and regenerate Rust client
+        run: |
+          cargo build --locked --target wasm32v1-none --release --package stellar-defi-vault --features vault-wasm
+          stellar contract bindings rust --wasm target/wasm32v1-none/release/stellar_defi_vault.wasm
+      - name: Fail when generated bindings differ
+        run: git diff --exit-code -- packages/vault-client
+      - name: Build no_std vault client
+        run: cargo build --locked --target wasm32v1-none --package stellar-defi-vault-client
+
   # Issue #773: run the suite on both the pinned toolchain (required to
   # pass) and current stable (allowed to fail — this is how we spot
   # upcoming toolchain breakage before it's forced on us). `fail-fast:
@@ -34,6 +79,9 @@ jobs:
             allow-failure: true
     steps:
       - uses: actions/checkout@v7
+
+      - name: Check unlimited test-budget resets
+        run: bash scripts/check-unlimited-budget-resets.sh
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@${{ matrix.toolchain }}

@@ -55,6 +55,12 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import { formatAmount } from "../packages/sdk/src/amount.js";
 import { simulateWithStellar } from "./rpc.js";
+import {
+  createLedgerSigner,
+  createLocalSigner,
+  createUnsignedSigner,
+  type SignableTransaction,
+} from "./operator-signing.js";
 
 // ─────────────────────────────── shared types ───────────────────────────────
 
@@ -588,6 +594,9 @@ interface ParsedArgs {
   from?: string;
   reason: string;
   message: string;
+  xdr: string;
+  signer: "local" | "ledger" | "unsigned";
+  path: string;
   help: boolean;
 }
 
@@ -613,6 +622,9 @@ function parseArgs(argv: string[]): ParsedArgs {
     configPath: process.env.CONFIG_PATH ?? "config/testnet.toml",
     reason: "Maintenance",
     message: "",
+    xdr: "",
+    signer: "unsigned",
+    path: "44'/148'/0'",
     help: false,
   };
 
@@ -673,6 +685,20 @@ function parseArgs(argv: string[]): ParsedArgs {
       case "--message":
         args.message = need();
         break;
+      case "--xdr":
+        args.xdr = need();
+        break;
+      case "--signer": {
+        const signer = need();
+        if (signer !== "local" && signer !== "ledger" && signer !== "unsigned") {
+          throw new Error("--signer must be local, ledger, or unsigned");
+        }
+        args.signer = signer;
+        break;
+      }
+      case "--path":
+        args.path = need();
+        break;
       case "--format":
         args.format = need() === "json" ? "json" : "table";
         break;
@@ -684,6 +710,9 @@ function parseArgs(argv: string[]): ParsedArgs {
         break;
       case "--i-understand":
         args.iUnderstand = true;
+        break;
+      case "--unsigned":
+        args.unsigned = true;
         break;
       default:
         throw new Error(`Unknown argument: ${flag}`);
@@ -722,6 +751,7 @@ Commands:
   fund <amount>              Admin: top up the reward pool (raw base units)
   pause [reason] [message]   Admin: pause the pool
   unpause                    Admin: resume the pool
+  sign                       Sign or emit unsigned transaction XDR
 
 Options (or the matching environment variable):
   --contract-id <id>          $CONTRACT_ID
@@ -734,8 +764,12 @@ Options (or the matching environment variable):
   --from <address>            Admin address for fund (default: identity)
   --reason <name>             Pause reason (default: Maintenance)
   --message <text>            Pause message (default: empty)
+  --xdr <transaction-xdr>     Required for the sign command
+  --signer <mode>             local, ledger, or unsigned (default: unsigned)
+  --path <derivation-path>    Ledger path (default: 44'/148'/0')
   --dry-run                   Simulate writes but never submit
   --i-understand              Required to submit a mainnet write
+  --unsigned                  Build without submitting (used with tx build)
   --json                      Output JSON instead of a table (--format json)
   -h, --help                  Show this help
 
@@ -745,10 +779,67 @@ Exit codes: 0 success, 1 a parameter diff mismatch, 2 usage/runtime error.
 
 const WRITE_COMMANDS = new Set(["set-rate", "fund", "pause", "unpause"]);
 
+async function signTransaction(args: ParsedArgs): Promise<number> {
+  if (!args.xdr) {
+    throw new Error("The sign command requires --xdr <transaction-xdr>");
+  }
+  const passphrases: Record<string, string> = {
+    testnet: Networks.TESTNET,
+    mainnet: Networks.PUBLIC,
+    public: Networks.PUBLIC,
+    pubnet: Networks.PUBLIC,
+    futurenet: Networks.FUTURENET,
+  };
+  const passphrase = args.networkPassphrase ?? passphrases[args.network.toLowerCase()];
+  if (!passphrase) {
+    throw new Error("Provide --network-passphrase or a recognized --network for XDR parsing");
+  }
+  const transaction = TransactionBuilder.fromXDR(args.xdr, passphrase) as SignableTransaction;
+
+  if (args.signer === "unsigned") {
+    console.log(await createUnsignedSigner().sign(transaction));
+    return 0;
+  }
+  if (args.signer === "local") {
+    const secret = process.env.STELLAR_SECRET_KEY;
+    if (!secret) {
+      throw new Error("Set STELLAR_SECRET_KEY to use --signer local");
+    }
+    console.log(await createLocalSigner(secret).sign(transaction));
+    return 0;
+  }
+
+  const { default: TransportNodeHid } = await import("@ledgerhq/hw-transport-node-hid");
+  const { default: Str } = await import("@ledgerhq/hw-app-str");
+  const transport = await TransportNodeHid.create();
+  const prompt = createInterface({ input: stdin, output: stdout });
+  try {
+    const signer = await createLedgerSigner(
+      new Str(transport),
+      args.path,
+      async (address) => {
+        console.log(`Confirm the following address on your Ledger device:\n${address}`);
+        return (
+          (await prompt.question("Type the full address shown above to continue: ")).trim() ===
+          address
+        );
+      },
+    );
+    console.log(await signer.sign(transaction));
+  } finally {
+    prompt.close();
+    await transport.close();
+  }
+  return 0;
+}
+
 function run(args: ParsedArgs): number {
   if (args.help) {
     printHelp();
     return 0;
+  }
+  if (args.signer !== "unsigned" || args.path !== "44'/148'/0'") {
+    throw new Error("--signer and --path are only valid with the sign command");
   }
   if (args.command === "") {
     printHelp();
@@ -769,6 +860,13 @@ function run(args: ParsedArgs): number {
   }
 
   switch (args.command) {
+    case "tx": {
+      if (args.positionals[0] !== "build" || !args.unsigned) {
+        console.error("Usage: vaultctl tx build <command> [args] --unsigned");
+        return 2;
+      }
+      return cmdTxBuild(ctx, args.positionals[1] ?? "", args.positionals.slice(2));
+    }
     case "status":
       return cmdStatus(ctx);
     case "solvency":
@@ -798,7 +896,7 @@ function run(args: ParsedArgs): number {
   }
 }
 
-function main(): void {
+async function main(): Promise<void> {
   let args: ParsedArgs;
   try {
     args = parseArgs(process.argv.slice(2));
@@ -810,7 +908,7 @@ function main(): void {
   }
 
   try {
-    process.exitCode = run(args);
+    process.exitCode = args.command === "sign" ? await signTransaction(args) : run(args);
   } catch (err) {
     console.error(`Error: ${(err as Error).message}`);
     process.exitCode = 2;

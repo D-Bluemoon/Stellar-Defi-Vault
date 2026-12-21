@@ -1,0 +1,19 @@
+[template]
+cargo_generate_version = ">=0.18.0"
+description = "A pinned Stellar Soroban pool deployment repository"
+
+[placeholders.pool_name]
+type = "string"
+prompt = "Pool name"
+default = "stellar-defi-pool"
+
+[placeholders.token]
+type = "string"
+prompt = "Token contract address"
+default = "CBIELNK6Q7UC6VGPQ5RBRVHY5TZGSGHY5XKGRPBTVTTBR5OJQXGCN6HJ5"
+
+[placeholders.network]
+type = "string"
+prompt = "Target network"
+choices = ["testnet", "mainnet"]
+default = "testnet"

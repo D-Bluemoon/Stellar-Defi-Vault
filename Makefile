@@ -1,4 +1,4 @@
-.PHONY: build test docs coverage coverage-lcov scout scout-sarif mutants deploy-testnet stake claim wasm-release fuzz-check fuzz-build fuzz interface-spec interface-spec-check event-snapshots event-snapshots-check
+.PHONY: build test docs coverage coverage-lcov scout scout-sarif mutants deploy-testnet stake claim wasm-release fuzz-check fuzz-build fuzz interface-spec interface-spec-check event-snapshots event-snapshots-check admin-powers admin-powers-check
 
 build:
 	cargo build --target wasm32-unknown-unknown --release
@@ -76,6 +76,12 @@ event-snapshots-check:
 # Regenerate event snapshots for an intentional change, then review the diff.
 event-snapshots:
 	INSTA_UPDATE=always cargo test --features testutils test_event_snapshots
+
+admin-powers:
+	python scripts/render_admin_powers.py
+
+admin-powers-check:
+	python scripts/render_admin_powers.py --check
 
 # ── Fuzzing (issue #661). See fuzz/README.md ────────────────────────────────
 
