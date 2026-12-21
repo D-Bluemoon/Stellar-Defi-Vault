@@ -553,3 +553,22 @@ jobs:
       - uses: actions/checkout@v7
       - name: Verify referenced tests in docs/TRACEABILITY.md exist
         run: python3 scripts/check-traceability.py
+
+  ts-quality:
+    name: TypeScript Quality & Parity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+      - name: Install TypeScript dependencies
+        run: npm install
+      - name: Typecheck scripts and SDK
+        run: npm run typecheck
+      - name: Lint scripts and SDK
+        run: npm run lint
+      - name: Check formatting
+        run: npm run format:check
+      - name: Run Vitest unit, parity, and mocked-RPC tests
+        run: npm test

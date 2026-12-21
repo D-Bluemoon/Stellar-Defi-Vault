@@ -53,9 +53,7 @@
 
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
-import { createInterface } from "node:readline/promises";
-import { stdin, stdout } from "node:process";
-import { Networks, TransactionBuilder } from "@stellar/stellar-sdk";
+import { formatAmount } from "../packages/sdk/src/amount.js";
 import { simulateWithStellar } from "./rpc.js";
 import {
   createLedgerSigner,
@@ -185,13 +183,7 @@ export function parseAddress(raw: string): string | null {
 
 /** Renders a raw base-unit integer as a fixed-point decimal string. */
 export function formatUnits(raw: string, decimals: number): string {
-  if (decimals <= 0) return raw;
-  const negative = raw.startsWith("-");
-  const digits = negative ? raw.slice(1) : raw;
-  const padded = digits.padStart(decimals + 1, "0");
-  const whole = padded.slice(0, padded.length - decimals);
-  const fraction = padded.slice(padded.length - decimals);
-  return `${negative ? "-" : ""}${whole}.${fraction}`;
+  return formatAmount(BigInt(raw), decimals);
 }
 
 export function printTable(title: string, rows: Array<[string, string]>): void {
@@ -214,8 +206,8 @@ function emit(ctx: CliContext, json: unknown, title: string, rows: Array<[string
 // ────────────────────────── config-file comparison ──────────────────────────
 
 /** Minimal TOML reader for the flat `[section]`/`key = value` config format. */
-export function parseToml(content: string): Record<string, any> {
-  const result: Record<string, any> = {};
+export function parseToml(content: string): Record<string, Record<string, unknown>> {
+  const result: Record<string, Record<string, unknown>> = {};
   let currentSection = "";
 
   for (const line of content.split("\n")) {
@@ -306,8 +298,11 @@ export interface ParamComparison {
   passed: boolean;
 }
 
-function getAtPath(config: Record<string, any>, path: string): unknown {
-  return path.split(".").reduce<any>((node, key) => (node == null ? undefined : node[key]), config);
+function getAtPath(config: Record<string, Record<string, unknown>>, path: string): unknown {
+  return path.split(".").reduce<unknown>(
+    (node, key) => (typeof node === "object" && node !== null ? (node as Record<string, unknown>)[key] : undefined),
+    config,
+  );
 }
 
 function normalizeOnChain(raw: string | null, kind: ParamSpec["kind"]): string {
@@ -346,7 +341,7 @@ function formatExpected(value: unknown): string {
  */
 export function collectParamComparisons(
   ctx: CliContext,
-  config: Record<string, any>,
+  config: Record<string, Record<string, unknown>>,
 ): ParamComparison[] {
   return PARAM_SPECS.map((spec) => {
     const expected = formatExpected(getAtPath(config, spec.path));

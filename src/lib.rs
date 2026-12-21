@@ -231,6 +231,5 @@ mod test_operation_order_property;
 
 #[cfg(test)]
 mod test_fault_injection;
-
 #[cfg(test)]
-mod test_issue_1038;
+mod test_issue_1060_parity;
