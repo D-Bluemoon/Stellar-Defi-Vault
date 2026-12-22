@@ -58,9 +58,11 @@ impl VaultContract {
         lock_duration_ledgers: u32,
         referrer: Option<Address>,
     ) -> Result<i128, VaultLockError> {
+        // Issue #1100: `deposit` authorizes `user` (through `stake`); the lock
+        // step reuses that authorization instead of calling require_auth again.
         let shares_minted =
             VaultContract::deposit(env.clone(), user.clone(), amount, referrer)?;
-        VaultContract::lock_position(env, user, lock_duration_ledgers)?;
+        VaultContract::lock_position_authorized(env, user, lock_duration_ledgers)?;
         Ok(shares_minted)
     }
 }

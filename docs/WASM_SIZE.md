@@ -77,3 +77,27 @@ now uses a compact raw `Symbol` key, keeping `DataKey` within Soroban's
 The resulting byte count must be measured from the command above once the
 pre-existing upstream compile failures are repaired; CI runs that exact build
 so future size measurements remain reproducible.
+
+## Wasm validation gate (#1104)
+
+The `wasm` job also runs `scripts/check-wasm.sh` on the optimized
+`--features vault-wasm` artifact. It uses `wasm-tools` to validate the module
+and fails, printing each offending line, when the binary contains:
+
+- floating-point types or instructions, bulk-memory, reference-types,
+  SIMD, atomics, tail-call or multi-value constructs (the Soroban host
+  rejects them; the script header records the host config this list comes
+  from and what to re-check on an SDK bump);
+- an import that is not a host function from the single-letter Soroban env
+  modules;
+- an export that is not a function declared in the interface spec
+  (`interface-spec/VaultContract.json` when committed, otherwise the Wasm's
+  own `contractspecv0`), apart from `memory`, `_`, `__data_end`, `__heap_base`.
+
+Run it locally after a release build:
+
+```bash
+cargo install --locked wasm-tools
+cargo build --target wasm32-unknown-unknown --release --features vault-wasm
+scripts/check-wasm.sh
+```

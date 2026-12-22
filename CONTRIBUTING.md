@@ -150,6 +150,26 @@ The script needs the Stellar CLI and refuses a snapshot over 5 MiB. Commit
 `vault.json` and `contract_id.txt` together, and say which ledger you took it
 at in the PR. Without a snapshot the tests skip.
 
+## Authorization rules (#1100, #1101)
+
+- Call `require_auth` (or `require_auth_for_args`) **only at public
+  entrypoints**, once per address per invocation. Internal helpers take
+  already-authorized data and never authorize again.
+- A composite entrypoint (`exit`, `zap_*`, `deposit_and_lock`, batch calls)
+  must not call another public entrypoint that authorizes the same address.
+  Call its `*_authorized` / `do_*` helper instead (for example
+  `claim_authorized`, `lock_position_authorized`).
+- Why: under `mock_all_auths()` a repeated `require_auth` for the same
+  address is silently recorded, so tests pass; on a real network each
+  `require_auth` must match its own signed authorization entry, so a wallet
+  that signed the call once is rejected with `Error(Auth, InvalidAction)`.
+  See docs/PERMISSIONLESS.md "Duplicate authorization" for the record.
+- Every new composite function gets a test that asserts the recorded auth
+  tree (`env.auths()`): one root for the user, on the function itself. See
+  `auth_tree_1100` in `src/test_exit.rs`.
+- Every new mutating entrypoint either authorizes its caller or is listed,
+  with a reason, in `docs/PERMISSIONLESS.md` (`python3 scripts/check_auth.py`).
+
 ## PR Checklist
 
 Opening a pull request pre-fills
