@@ -127,6 +127,19 @@ jobs:
           path: target/wasm32-unknown-unknown/release/stellar_defi_vault.wasm
           if-no-files-found: error
 
+      # Issue #1104: validate the optimized release artifact itself: no
+      # floating point or other instructions the Soroban host rejects, only
+      # host imports, only the exports the interface spec declares. Runs here,
+      # before the --no-default-features build below overwrites the file.
+      - name: Install wasm-tools
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-tools
+      - name: Install Stellar CLI
+        run: command -v stellar >/dev/null 2>&1 || cargo install --locked stellar-cli
+      - name: Validate release Wasm
+        run: scripts/check-wasm.sh target/wasm32-unknown-unknown/release/stellar_defi_vault.wasm
+
       # Issue #658: the deployed artifact must be built without `testutils`, and
       # must not contain any test-only symbols. `testutils` is not a default
       # feature, so a plain release build is the guarantee.
@@ -364,6 +377,34 @@ jobs:
           tool: cargo-deny
       - name: Check dependency advisories
         run: cargo deny check advisories
+
+  # Issue #1105: every dependency version must be audited (by us or an
+  # imported trusted source) or explicitly exempted. See docs/SUPPLY_CHAIN.md.
+  supply-chain:
+    name: Supply Chain (cargo-vet)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.94.0
+      - name: Install cargo-vet
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-vet
+      - name: Check every dependency is vetted
+        run: cargo vet --locked
+
+  # Issue #1101: every mutating #[contractimpl] entrypoint must authorize its
+  # caller or be listed with a reason in docs/PERMISSIONLESS.md.
+  auth-check:
+    name: Auth Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Unit-test the checker
+        working-directory: scripts
+        run: python3 -m unittest test_check_auth
+      - name: Every mutating entrypoint authorizes its caller
+        run: python3 scripts/check_auth.py
 
   fmt:
     name: Rustfmt

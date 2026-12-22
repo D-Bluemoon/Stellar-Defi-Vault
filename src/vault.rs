@@ -1217,8 +1217,15 @@ impl VaultContract {
     /// - `escrow_released` when escrowed rewards are released.
     /// - None when the claim is queued by MEV protection (returns `0`).
     pub fn claim(env: Env, staker: Address) -> Result<i128, VaultError> {
-        let _guard = ReentrancyGuard::new(&env)?;
         staker.require_auth();
+        Self::claim_authorized(env, staker)
+    }
+
+    /// Body of `claim` for composite entrypoints (e.g. `zap_compound`) that
+    /// already called `staker.require_auth()`. Same rules as `claim`
+    /// (blocklist, allowlist, rate limit, fees). Issue #1100.
+    pub(crate) fn claim_authorized(env: Env, staker: Address) -> Result<i128, VaultError> {
+        let _guard = ReentrancyGuard::new(&env)?;
         // Blocked addresses cannot be paid; their rewards stay accrued.
         crate::address_blocklist::require_not_blocked(&env, &staker)?;
         // Rewards are paid to `staker`, so that address must be on their allowlist.
@@ -1495,6 +1502,17 @@ impl VaultContract {
         lock_duration_ledgers: u32,
     ) -> Result<(), VaultLockError> {
         user.require_auth();
+        Self::lock_position_authorized(env, user, lock_duration_ledgers)
+    }
+
+    /// Body of `lock_position` for composite entrypoints (e.g.
+    /// `deposit_and_lock`) that already called `user.require_auth()`.
+    /// Issue #1100: authorization happens once, at the public entrypoint.
+    pub(crate) fn lock_position_authorized(
+        env: Env,
+        user: Address,
+        lock_duration_ledgers: u32,
+    ) -> Result<(), VaultLockError> {
         if lock_duration_ledgers == 0 {
             return Err(VaultLockError::ZeroAmount);
         }

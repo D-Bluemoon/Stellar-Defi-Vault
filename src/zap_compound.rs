@@ -150,7 +150,8 @@ impl VaultContract {
         };
 
         // Claim under the normal claim rules (fee, minimum, cooldown, vesting).
-        let reward_in = VaultContract::claim(env.clone(), user.clone())?;
+        // Issue #1100: `user` was authorized above; don't authorize again.
+        let reward_in = VaultContract::claim_authorized(env.clone(), user.clone())?;
         if reward_in <= 0 {
             return Err(ZapError::NothingToCompound);
         }
