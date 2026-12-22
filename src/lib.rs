@@ -245,3 +245,5 @@ mod test_operation_order_property;
 mod test_fault_injection;
 #[cfg(test)]
 mod test_issue_1060_parity;
+#[cfg(test)]
+mod test_view_mode_matrix;
