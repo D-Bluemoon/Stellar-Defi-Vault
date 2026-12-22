@@ -81,3 +81,14 @@ Reasons:
 Revisit after a compiling baseline and after closing G1-G6. If the project
 adopts it later, start with INV-4/INV-6 on the two pure conversion functions,
 then extend to INV-1/INV-2 with ghost state.
+
+## PoolMode model (issue #1103)
+
+`specs/poolmode.qnt` is a Quint model of the pool modes and who can change
+them. It checks that exit stays reachable from every state, that the guardian
+cannot reach Normal, and that no state is a dead end. CI runs it at bounded
+depth (`poolmode-model` job). `src/test_poolmode_conformance.rs` replays the
+model's transition table against the contract so the two cannot drift.
+
+Run locally: `npm install --global @informalsystems/quint@0.35.0`, then
+`quint run specs/poolmode.qnt --main poolmode --invariant safe`.

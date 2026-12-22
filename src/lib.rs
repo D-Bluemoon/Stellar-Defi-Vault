@@ -251,3 +251,5 @@ mod test_view_mode_matrix;
 mod test_preview_property;
 #[cfg(test)]
 mod test_populated_state;
+#[cfg(test)]
+mod test_poolmode_conformance;
