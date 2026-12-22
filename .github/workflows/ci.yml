@@ -399,6 +399,21 @@ jobs:
       - uses: actions/checkout@v7
       - uses: crate-ci/typos@v1.29.4
 
+  # Bounded model check of the PoolMode state machine (#1103). Quint 0.35.0 was
+  # the latest release when this job was added; it needs Node >= 18.
+  poolmode-model:
+    name: PoolMode model
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 20
+      - name: Install Quint
+        run: npm install --global @informalsystems/quint@0.35.0
+      - name: Check PoolMode invariants (bounded depth)
+        run: quint run specs/poolmode.qnt --main poolmode --invariant safe --max-steps 12 --max-samples 1000
+
   # Mirrors the shellcheck hook in .pre-commit-config.yaml (#1015).
   shellcheck:
     name: Shellcheck

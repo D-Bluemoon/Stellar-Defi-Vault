@@ -102,7 +102,7 @@ impl<'a> Fixture<'a> {
     }
 }
 
-fn baseline_for(operation: &str, depositors: u32) -> (u64, u64, u64) {
+pub(crate) fn baseline_for(operation: &str, depositors: u32) -> (u64, u64, u64) {
     for line in BASELINE.lines().filter(|line| !line.starts_with('#')) {
         let mut columns = line.split(',');
         let Some(name) = columns.next() else { continue };
