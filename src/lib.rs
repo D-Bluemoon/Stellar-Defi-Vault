@@ -249,3 +249,5 @@ mod test_issue_1060_parity;
 mod test_view_mode_matrix;
 #[cfg(test)]
 mod test_preview_property;
+#[cfg(test)]
+mod test_populated_state;
