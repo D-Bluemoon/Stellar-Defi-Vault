@@ -246,3 +246,12 @@ conversion functions once the property suite is stable.
 A Certora Sunbeam prototype was evaluated separately for issue #877; the setup,
 findings and unproven properties are in
 [`docs/FORMAL_VERIFICATION.md`](./FORMAL_VERIFICATION.md). It is not run in CI.
+
+## Preview exactness (issue #1099)
+
+Previews are exact absent intervening state changes. With no state change
+between a preview call and the real call in the same ledger, `preview_deposit`
+equals the shares minted, `preview_redeem` equals the tokens returned by
+`unstake` (fees disabled), and `project_reward(user, current_ledger)` equals
+what `claim` pays. `src/test_preview_property.rs` checks this for random
+states; a failing case is saved under `proptest-regressions/` and replayed.
