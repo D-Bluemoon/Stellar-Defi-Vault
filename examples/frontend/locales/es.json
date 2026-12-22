@@ -1,0 +1,22 @@
+{
+  "title": "Depósito en Stellar DeFi Vault",
+  "heading": "Stellar DeFi Vault: Depósito",
+  "wallet.connect": "Conectar billetera",
+  "wallet.change": "Cambiar billetera",
+  "field.contract": "ID del contrato",
+  "field.amount": "Cantidad (unidades base del token)",
+  "sponsor.toggle": "Patrocinar comisiones con un relayer de fee-bump (0 XLM necesarios)",
+  "sponsor.url": "URL del relayer patrocinador",
+  "deposit": "Depositar",
+  "error.walletNetwork": "Cambia tu billetera a la red de Stellar configurada e inténtalo de nuevo.",
+  "error.walletConnect": "La conexión de la billetera se canceló o no está disponible.",
+  "error.network": "Configura una red de Stellar compatible y su URL de RPC.",
+  "error.input": "Introduce un ID de contrato de vault válido y una cantidad positiva en unidades base del token.",
+  "status.preparing": "Preparando el depósito…",
+  "status.approve": "Aprueba el depósito en tu billetera.",
+  "error.declined": "La firma fue rechazada o no está disponible. Revisa la billetera e inténtalo de nuevo.",
+  "error.mismatch": "La billetera devolvió una firma de otra cuenta, transacción o red.",
+  "status.submitting": "Enviando el depósito…",
+  "status.submitted": "Transacción enviada {hash}",
+  "error.deposit": "El depósito falló. Revisa la billetera e inténtalo de nuevo."
+}

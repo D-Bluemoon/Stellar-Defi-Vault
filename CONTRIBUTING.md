@@ -49,6 +49,18 @@ gitleaks. CI runs the same set so local and remote agree.
 cargo test --features testutils
 ```
 
+### Soroban test budgets
+
+Tests use Soroban's normal resource limits by default. Avoid resetting a test
+environment to an unlimited budget: it can hide CPU or memory use that would
+fail on-network. In the pinned Soroban SDK 29, the unlimited-budget API is
+`env.budget().reset_unlimited()`; SDK versions can expose differently named
+budget APIs, so update the CI check in
+[`scripts/check-unlimited-budget-resets.sh`](scripts/check-unlimited-budget-resets.sh)
+when upgrading the SDK. A remaining reset must have an immediately preceding
+`// budget-ok: <reason>` comment explaining why the test intentionally needs
+it (for example, to seed a large benchmark fixture before measuring one call).
+
 ### Building the WASM Contract
 
 ```bash
@@ -123,6 +135,41 @@ If you accidentally stage snapshot files, remove them with:
 git rm -r --cached test_snapshots/
 ```
 
+## Ledger snapshots
+
+`tests/ledger_snapshot.rs` replays checks against a snapshot of the deployed
+contract in `tests/snapshots/ledger/`. This is separate from the gitignored
+`test_snapshots/` folder above. To refresh it:
+
+```bash
+CONTRACT_ID=C... NETWORK=testnet ./scripts/export-ledger-snapshot.sh
+cargo test --test ledger_snapshot
+```
+
+The script needs the Stellar CLI and refuses a snapshot over 5 MiB. Commit
+`vault.json` and `contract_id.txt` together, and say which ledger you took it
+at in the PR. Without a snapshot the tests skip.
+
+## Authorization rules (#1100, #1101)
+
+- Call `require_auth` (or `require_auth_for_args`) **only at public
+  entrypoints**, once per address per invocation. Internal helpers take
+  already-authorized data and never authorize again.
+- A composite entrypoint (`exit`, `zap_*`, `deposit_and_lock`, batch calls)
+  must not call another public entrypoint that authorizes the same address.
+  Call its `*_authorized` / `do_*` helper instead (for example
+  `claim_authorized`, `lock_position_authorized`).
+- Why: under `mock_all_auths()` a repeated `require_auth` for the same
+  address is silently recorded, so tests pass; on a real network each
+  `require_auth` must match its own signed authorization entry, so a wallet
+  that signed the call once is rejected with `Error(Auth, InvalidAction)`.
+  See docs/PERMISSIONLESS.md "Duplicate authorization" for the record.
+- Every new composite function gets a test that asserts the recorded auth
+  tree (`env.auths()`): one root for the user, on the function itself. See
+  `auth_tree_1100` in `src/test_exit.rs`.
+- Every new mutating entrypoint either authorizes its caller or is listed,
+  with a reason, in `docs/PERMISSIONLESS.md` (`python3 scripts/check_auth.py`).
+
 ## PR Checklist
 
 Opening a pull request pre-fills
@@ -159,3 +206,17 @@ Both files are JSON arrays of objects with title and body (or summary).
 Existing issues also need number, and for closed issues state and closed_at
 in UTC ISO format. Each draft is also compared with earlier drafts.
 Run `python3 -B scripts/test_issue_checks.py` to test the checks.
+
+## Declaring Issue & PR Dependencies
+
+If an issue or PR depends on another issue or PR being merged first, include `Depends on #N` in the body. CI will automatically add the `blocked` label until all declared dependencies are closed (maintainers can override with `dependency-waived`).
+
+## Public API coverage gate (#1054)
+
+Every public contract function must be called by at least one test through the
+generated client (`client.fn_name(...)` or `try_fn_name`). CI runs
+`python3 scripts/check_api_coverage.py` (also `make api-coverage`) and fails
+listing untested functions.
+
+Temporary exceptions go in `.github/api-coverage-allowlist.txt` as
+`function | owner | YYYY-MM-DD`; entries fail CI after their date.

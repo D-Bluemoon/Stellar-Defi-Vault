@@ -238,6 +238,11 @@ impl VaultContract {
         Self::validate_rate_bps(reward_rate_bps)?;
 
         admin::set_admin(env, &admin);
+        crate::governance_bounds::initialize(
+            env,
+            &crate::governance_bounds::Bounds::protocol_defaults(),
+        )
+        .map_err(|_| VaultError::RateTooHigh)?;
         env.storage().instance().set(&DataKey::Token, &token);
         env.storage().instance().set(&DataKey::Paused, &false);
         // Store the original deployer address (write-once, never changes).
@@ -294,7 +299,11 @@ impl VaultContract {
         reward_rate_bps: Option<u32>,
         stake_decimals: Option<u32>,
         reward_decimals: Option<u32>,
+        bounds: crate::governance_bounds::Bounds,
     ) -> Result<(), VaultError> {
+        if reward_rate_bps.unwrap_or(0) > bounds.max_reward_rate_bps {
+            return Err(VaultError::RateTooHigh);
+        }
         Self::do_initialize(
             &env,
             admin,
@@ -303,7 +312,9 @@ impl VaultContract {
             reward_rate_bps.unwrap_or(0),
             stake_decimals,
             reward_decimals,
-        )
+        )?;
+        crate::governance_bounds::initialize(&env, &bounds)
+            .map_err(|_| VaultError::RateTooHigh)
     }
 
     /// Initializes the vault if not already initialized at deploy time (Issue #737).
@@ -333,6 +344,10 @@ impl VaultContract {
     /// snapshot, not a live sync.
     pub fn export_state(env: Env, admin_addr: Address) -> Result<MigrationExport, VaultExtError> {
         admin::require_admin_as(&env, &admin_addr)?;
+        crate::progressive_decentralization::require_power(
+            &env,
+            crate::progressive_decentralization::AdminPower::Migration,
+        );
 
         let all_stakers = balance::get_all_stakers(&env);
         if all_stakers.len() > 100 {
@@ -519,6 +534,46 @@ impl VaultContract {
         }
 
         Ok(shares_minted)
+    }
+
+    /// Returns the maximum amount `user` can currently deposit, returning 0 when
+    /// deposits are paused or any cap is reached.
+    pub fn max_deposit(env: Env, user: Address) -> i128 {
+        if crate::pause_mask::effective_mask(&env) != 0 {
+            return 0;
+        }
+        let mut limit = i128::MAX;
+        let user_cap = crate::max_deposit_cap::get_cap(&env);
+        if user_cap > 0 {
+            let user_shares = balance::get_shares(&env, &user).max(0);
+            limit = limit.min(user_cap.saturating_sub(user_shares).max(0));
+        }
+        let pool_cap = balance::get_pool_cap(&env);
+        if pool_cap > 0 {
+            let tvl = balance::get_total_deposited(&env).max(0);
+            limit = limit.min(pool_cap.saturating_sub(tvl).max(0));
+        }
+        limit.max(0)
+    }
+
+    /// Returns the maximum amount `user` can currently withdraw, reflecting
+    /// pause state and daily withdrawal limits.
+    pub fn max_withdraw(env: Env, user: Address) -> i128 {
+        if crate::pause_mask::effective_mask(&env) != 0 {
+            return 0;
+        }
+        let shares = balance::get_shares(&env, &user).max(0);
+        let daily_rem = crate::daily_withdrawal_limit::remaining(&env, &user).max(0);
+        shares.min(daily_rem)
+    }
+
+    /// Returns the maximum shares `user` can currently redeem, returning 0 when
+    /// paused.
+    pub fn max_redeem(env: Env, user: Address) -> i128 {
+        if crate::pause_mask::effective_mask(&env) != 0 {
+            return 0;
+        }
+        balance::get_shares(&env, &user).max(0)
     }
 
     /// Deposit on behalf of `owner` using `spender`'s token allowance, and
@@ -714,6 +769,10 @@ impl VaultContract {
             return Err(VaultError::Unauthorized);
         }
         admin.require_auth();
+        crate::progressive_decentralization::require_power(
+            &env,
+            crate::progressive_decentralization::AdminPower::Upgrade,
+        );
         env.deployer().update_current_contract_wasm(new_wasm_hash.clone());
         env.events().publish((symbol_short!("upgrade"),), (admin, new_wasm_hash, env.ledger().sequence()));
         Ok(())
@@ -734,7 +793,14 @@ impl VaultContract {
     /// None. The change is recorded in the on-chain rate history instead.
     pub fn set_reward_rate_bps(env: Env, rate_bps: u32) -> Result<(), VaultError> {
         admin::require_admin(&env)?;
+        crate::progressive_decentralization::require_power(
+            &env,
+            crate::progressive_decentralization::AdminPower::Economics,
+        );
         Self::validate_rate_bps(rate_bps)?;
+        if rate_bps > crate::governance_bounds::get(&env).max_reward_rate_bps {
+            return Err(VaultError::RateTooHigh);
+        }
         crate::vault_extensions_538_541::clear_rate_ramp(&env);
         // Issue #650: Settle rewards under current rate before changing rate
         crate::reward_accumulator::update_global_accumulator(&env)?;
@@ -758,6 +824,10 @@ impl VaultContract {
     /// Pause all deposits and withdrawals (admin only).
     pub fn pause(env: Env) -> Result<(), VaultError> {
         admin::require_admin(&env)?;
+        crate::progressive_decentralization::require_power(
+            &env,
+            crate::progressive_decentralization::AdminPower::Emergency,
+        );
         // Issue #107: stopped contracts cannot be re-paused or unpaused.
         Self::require_not_stopped(&env)?;
         env.storage().instance().set(&DataKey::Paused, &true);
@@ -772,6 +842,10 @@ impl VaultContract {
     /// Resume deposits and withdrawals after a pause (admin only).
     pub fn unpause(env: Env) -> Result<(), VaultError> {
         admin::require_admin(&env)?;
+        crate::progressive_decentralization::require_power(
+            &env,
+            crate::progressive_decentralization::AdminPower::Emergency,
+        );
         // Issue #107: stopped contracts cannot be re-paused or unpaused.
         Self::require_not_stopped(&env)?;
         env.storage().instance().set(&DataKey::Paused, &false);
@@ -797,6 +871,10 @@ impl VaultContract {
         new_emergency_admin: Address,
     ) -> Result<(), VaultError> {
         admin_addr.require_auth();
+        crate::progressive_decentralization::require_power(
+            &env,
+            crate::progressive_decentralization::AdminPower::Access,
+        );
         let primary_admin = admin::get_admin(&env)?;
         if admin_addr != primary_admin {
             return Err(VaultError::Unauthorized);
@@ -850,6 +928,10 @@ impl VaultContract {
     /// Revokes the current emergency admin address.
     pub fn revoke_emergency_admin(env: Env, admin_addr: Address) -> Result<(), VaultError> {
         admin_addr.require_auth();
+        crate::progressive_decentralization::require_power(
+            &env,
+            crate::progressive_decentralization::AdminPower::Access,
+        );
         let primary_admin = admin::get_admin(&env)?;
         if admin_addr != primary_admin {
             return Err(VaultError::Unauthorized);
@@ -963,6 +1045,10 @@ impl VaultContract {
             &staker,
             Self::projected_unstake_amount(&env, shares)?,
         )?;
+        crate::pool_outflow_cap::enforce_and_record(
+            &env,
+            Self::projected_unstake_amount(&env, shares)?,
+        );
         Self::do_unstake(&env, &staker, shares)
     }
 
@@ -1131,8 +1217,15 @@ impl VaultContract {
     /// - `escrow_released` when escrowed rewards are released.
     /// - None when the claim is queued by MEV protection (returns `0`).
     pub fn claim(env: Env, staker: Address) -> Result<i128, VaultError> {
-        let _guard = ReentrancyGuard::new(&env)?;
         staker.require_auth();
+        Self::claim_authorized(env, staker)
+    }
+
+    /// Body of `claim` for composite entrypoints (e.g. `zap_compound`) that
+    /// already called `staker.require_auth()`. Same rules as `claim`
+    /// (blocklist, allowlist, rate limit, fees). Issue #1100.
+    pub(crate) fn claim_authorized(env: Env, staker: Address) -> Result<i128, VaultError> {
+        let _guard = ReentrancyGuard::new(&env)?;
         // Blocked addresses cannot be paid; their rewards stay accrued.
         crate::address_blocklist::require_not_blocked(&env, &staker)?;
         // Rewards are paid to `staker`, so that address must be on their allowlist.
@@ -1409,6 +1502,17 @@ impl VaultContract {
         lock_duration_ledgers: u32,
     ) -> Result<(), VaultLockError> {
         user.require_auth();
+        Self::lock_position_authorized(env, user, lock_duration_ledgers)
+    }
+
+    /// Body of `lock_position` for composite entrypoints (e.g.
+    /// `deposit_and_lock`) that already called `user.require_auth()`.
+    /// Issue #1100: authorization happens once, at the public entrypoint.
+    pub(crate) fn lock_position_authorized(
+        env: Env,
+        user: Address,
+        lock_duration_ledgers: u32,
+    ) -> Result<(), VaultLockError> {
         if lock_duration_ledgers == 0 {
             return Err(VaultLockError::ZeroAmount);
         }
@@ -1466,6 +1570,15 @@ impl VaultContract {
     /// Admin: set the base reward APR in basis points.
     pub fn set_reward_rate_bps(env: Env, rate_bps: u32) -> Result<(), VaultError> {
         admin::require_admin(&env)?;
+        crate::progressive_decentralization::require_power(
+            &env,
+            crate::progressive_decentralization::AdminPower::Economics,
+        );
+        if rate_bps > balance::MAX_RATE_BPS
+            || rate_bps > crate::governance_bounds::get(&env).max_reward_rate_bps
+        {
+            return Err(VaultError::RateTooHigh);
+        }
         let old_rate = balance::get_reward_rate_bps(&env);
 
         // Append to rate history before changing rate
@@ -1867,6 +1980,40 @@ impl VaultContract {
             .ok_or(VaultError::ArithmeticError)
     }
 
+    /// Convert underlying assets to vault shares using floor rounding consistent
+    /// with `deposit` (#820). Returns 0 when `total_shares == 0` or `assets <= 0`.
+    pub fn convert_to_shares(env: Env, assets: i128) -> Result<i128, VaultError> {
+        let total_shares = balance::get_total_shares(&env);
+        if total_shares == 0 || assets <= 0 {
+            return Ok(0);
+        }
+        let total_deposited = balance::get_total_deposited(&env);
+        balance::amount_to_shares_with_decimals(
+            total_shares,
+            total_deposited,
+            assets,
+            balance::get_stake_decimals(&env),
+        )
+        .ok_or(VaultError::ArithmeticError)
+    }
+
+    /// Convert vault shares to underlying assets using floor rounding consistent
+    /// with `preview_redeem` (#820). Returns 0 when `total_shares == 0` or `shares <= 0`.
+    pub fn convert_to_assets(env: Env, shares: i128) -> Result<i128, VaultError> {
+        let total_shares = balance::get_total_shares(&env);
+        if total_shares == 0 || shares <= 0 {
+            return Ok(0);
+        }
+        let total_deposited = balance::get_total_deposited(&env);
+        balance::shares_to_amount_with_decimals(
+            total_shares,
+            total_deposited,
+            shares,
+            balance::get_stake_decimals(&env),
+        )
+        .ok_or(VaultError::ArithmeticError)
+    }
+
     /// Read-only query for pending staking rewards, expressed in reward token
     /// decimals. Internally rewards accrue in stake token precision, so the
     /// result is normalized to the reward token's precision before returning.
@@ -2009,6 +2156,11 @@ impl VaultContract {
     /// #274). Requires an active position (nonzero shares) ΓÇö use
     /// `stake()`/`stake_and_claim()` first. Max `MAX_BIO_LEN` (160) bytes;
     /// overwrites any previous bio wholesale.
+    ///
+    /// # Privacy
+    /// `bio` is public and permanent in ledger history (even after
+    /// `clear_staker_bio`); never enter PII or personal contact details
+    /// (see `docs/DATA_POLICY.md`).
     pub fn set_staker_bio(env: Env, user: Address, bio: String) -> Result<(), VaultFeatureError> {
         user.require_auth();
 
@@ -2250,15 +2402,57 @@ impl VaultContract {
                 if !crate::reward_rate_ceiling::within_ceiling(env, rate_bps) {
                     return Err(VaultExtError::ActionNotFound);
                 }
+                if rate_bps > crate::governance_bounds::get(env).max_reward_rate_bps {
+                    return Err(VaultExtError::ActionNotFound);
+                }
                 balance::set_reward_rate_bps(env, rate_bps);
                 Ok(())
             }
             AdminAction::Pause => {
+                crate::progressive_decentralization::require_power(
+                    env,
+                    crate::progressive_decentralization::AdminPower::Emergency,
+                );
                 env.storage().instance().set(&DataKey::Paused, &true);
                 Ok(())
             }
             AdminAction::Unpause => {
+                crate::progressive_decentralization::require_power(
+                    env,
+                    crate::progressive_decentralization::AdminPower::Emergency,
+                );
                 env.storage().instance().set(&DataKey::Paused, &false);
+                Ok(())
+            }
+            AdminAction::SetGuardian(ref guardian) => {
+                if params.len() != 0 {
+                    return Err(VaultExtError::ActionNotFound);
+                }
+                crate::progressive_decentralization::require_power(
+                    env,
+                    crate::progressive_decentralization::AdminPower::Access,
+                );
+                crate::guardian_pause::set_guardian_inner(env, Some(guardian));
+                Ok(())
+            }
+            AdminAction::TightenBounds(ref new_bounds) => {
+                if params.len() != 0 {
+                    return Err(VaultExtError::ActionNotFound);
+                }
+                crate::governance_bounds::tighten(env, new_bounds)
+                    .map_err(|_| VaultExtError::ActionNotFound)
+            }
+            AdminAction::SetPoolCap(cap) => {
+                if params.len() != 0 {
+                    return Err(VaultExtError::ActionNotFound);
+                }
+                crate::progressive_decentralization::require_power(
+                    env,
+                    crate::progressive_decentralization::AdminPower::Economics,
+                );
+                crate::governance_bounds::check_pool_cap_change(env, *cap)
+                    .map_err(|_| VaultExtError::ActionNotFound)?;
+                balance::set_pool_cap(env, *cap);
                 Ok(())
             }
             _ => Err(VaultExtError::ActionNotFound),
@@ -2391,6 +2585,10 @@ impl VaultContract {
     /// (issue #196) ΓÇö dispatch is what's actually gated by the multisig, not
     /// the call itself.
     pub fn execute_proposal(env: Env, proposal_id: u32) -> Result<(), VaultExtError> {
+        crate::progressive_decentralization::require_power(
+            &env,
+            crate::progressive_decentralization::AdminPower::Governance,
+        );
         let config = balance::get_multisig_config(&env).ok_or(VaultExtError::NotAMultisigAdmin)?;
 
         let mut proposals = balance::get_admin_proposals(&env);
@@ -2430,6 +2628,10 @@ impl VaultContract {
     ///
     /// `reason` categorizes the pause; `message` is a human-readable explanation
     /// limited to `MAX_PAUSE_MESSAGE_LEN` bytes (`DescriptionTooLong` otherwise).
+    ///
+    /// # Privacy
+    /// `message` is stored on-chain and emitted publicly; never include PII
+    /// or private contact details (see `docs/DATA_POLICY.md`).
     pub fn pause(
         env: Env,
         reason: PauseReason,
@@ -2512,6 +2714,10 @@ impl VaultContract {
     /// pause takes effect immediately but is eligible to lift on the very
     /// next call. A manual `unpause()` before `target_ledger` clears the
     /// schedule and ends the pause immediately, same as any other pause.
+    ///
+    /// # Privacy
+    /// `message` is stored on-chain and emitted publicly; never include PII
+    /// or private contact details (see `docs/DATA_POLICY.md`).
     pub fn pause_until(
         env: Env,
         target_ledger: u32,
@@ -2559,6 +2765,10 @@ impl VaultContract {
     pub fn add_yield(env: Env, admin_addr: Address, amount: i128) -> Result<(), VaultError> {
         admin::require_admin_as(&env, &admin_addr)?;
         admin_addr.require_auth();
+        crate::progressive_decentralization::require_power(
+            &env,
+            crate::progressive_decentralization::AdminPower::Treasury,
+        );
         admin::require_admin(&env)?;
         Self::require_not_paused(&env, crate::pause_mask::PAUSE_FUNDING)?;
         if amount <= 0 {
@@ -2855,6 +3065,10 @@ impl VaultContract {
 
     /// Explicit/admin entrypoint to log a reward token movement.
     /// `triggered_by` is limited to 128 bytes; excess returns `DescriptionTooLong`.
+    ///
+    /// # Privacy
+    /// `triggered_by` is stored publicly on-chain; use neutral operation
+    /// identifiers only and never PII (see `docs/DATA_POLICY.md`).
     pub fn log_reward_movement(
         env: Env,
         movement_type: crate::reward_token_audit_trail::MovementType,
@@ -3069,6 +3283,10 @@ impl VaultContract {
             return Err(VaultError::Unauthorized);
         }
         admin.require_auth();
+        crate::progressive_decentralization::require_power(
+            &env,
+            crate::progressive_decentralization::AdminPower::Economics,
+        );
         // Routes through the ceiling check (MAX_FEE_BPS) and notice-period
         // gate: increases are queued; decreases apply immediately.
         crate::fee_change_notice::propose_fee_change(&env, bps)?;
@@ -3077,6 +3295,52 @@ impl VaultContract {
 
     pub fn get_unstake_fee_bps(env: Env) -> u32 {
         balance::get_unstake_fee_bps(&env)
+    }
+
+    // ── Issue #985: time-decaying unstake fee ─────────────────────────────────
+
+    /// Configure a linearly-decaying unstake fee.
+    ///
+    /// The fee starts at `start_bps` for a fresh stake (age 0) and falls to 0
+    /// once the staker has held for `decay_ledgers`. Shares older than
+    /// `decay_ledgers` are always fee-free. New deposits from the same user
+    /// reset the position age to the current ledger.
+    ///
+    /// Pass `start_bps = 0` to clear the decay config (reverts to the flat fee).
+    /// While a decay config is active it takes precedence over both the flat
+    /// `UnstakeFeeBps` and the utilisation-based `DynamicFeeConfig`.
+    pub fn set_fee_decay(
+        env: Env,
+        admin: Address,
+        start_bps: u32,
+        decay_ledgers: u32,
+    ) -> Result<(), VaultError> {
+        let stored_admin = admin::get_admin(&env)?;
+        if admin != stored_admin {
+            return Err(VaultError::Unauthorized);
+        }
+        admin.require_auth();
+        if start_bps == 0 {
+            balance::clear_fee_decay_config(&env);
+            return Ok(());
+        }
+        if start_bps > BOOST_BPS_BASE {
+            return Err(VaultError::UnstakeFeeTooHigh);
+        }
+        if decay_ledgers == 0 {
+            return Err(VaultError::BelowMinimumStake);
+        }
+        balance::set_fee_decay_config(&env, &crate::storage::FeeDecayConfig { start_bps, decay_ledgers });
+        Ok(())
+    }
+
+    /// Return the decayed fee (in bps) that would be charged if `user`
+    /// withdrew `shares` right now, based solely on their position age and
+    /// the active fee-decay config. Returns 0 when no decay config is set,
+    /// when the position does not exist, or when the holding period has fully
+    /// elapsed.
+    pub fn get_unstake_fee_quote(env: Env, user: Address, _shares: i128) -> i128 {
+        Self::compute_decay_fee_bps_for(&env, &user) as i128
     }
 
     pub fn get_reward_pool_balance(env: Env) -> i128 {
@@ -3115,6 +3379,10 @@ impl VaultContract {
         amount: i128,
         to: Address,
     ) -> Result<(), VaultError> {
+        crate::progressive_decentralization::require_power(
+            &env,
+            crate::progressive_decentralization::AdminPower::Treasury,
+        );
         admin::require_admin_as(&env, &admin)?;
         if amount <= 0 {
             return Err(VaultError::ZeroAmount);
@@ -3156,6 +3424,10 @@ impl VaultContract {
 
     /// `purpose` is limited to `MAX_SPENDING_PURPOSE_LEN` bytes
     /// (`DescriptionTooLong` otherwise).
+    ///
+    /// # Privacy
+    /// `purpose` is stored publicly and permanently on-chain; never include
+    /// PII, personal emails, or KYC details (see `docs/DATA_POLICY.md`).
     pub fn propose_spending(
         env: Env,
         user: Address,
@@ -3200,6 +3472,10 @@ impl VaultContract {
     /// `UnstakeFeeTooHigh`.
     pub fn set_unstake_fee_bps(env: Env, admin: Address, bps: u32) -> Result<(), VaultError> {
         admin::require_admin_as(&env, &admin)?;
+        crate::progressive_decentralization::require_power(
+            &env,
+            crate::progressive_decentralization::AdminPower::Economics,
+        );
         // Routes through the ceiling check (MAX_FEE_BPS) and notice-period
         // gate: increases are queued; decreases apply immediately.
         crate::fee_change_notice::propose_fee_change(&env, bps)?;
@@ -3237,6 +3513,10 @@ impl VaultContract {
     /// Reverts with `DescriptionTooLong` if `url` exceeds 200 characters (the
     /// error enum is at the XDR-enforced 50-case cap, so this reuses the
     /// existing "value too long" variant rather than adding a new one).
+    ///
+    /// # Privacy
+    /// `url` is stored on-chain and emitted publicly; never embed secret
+    /// webhook tokens, API keys, or personal contact URIs (`docs/DATA_POLICY.md`).
     pub fn set_webhook_url(env: Env, admin: Address, url: String) -> Result<(), VaultError> {
         admin::require_admin_as(&env, &admin)?;
         if url.len() > Self::MAX_WEBHOOK_URL_LENGTH {
@@ -5890,6 +6170,10 @@ impl VaultContract {
     /// limited to `MAX_SEASON_NAME_LEN` bytes. Reverts with `InvalidSeasonConfig`
     /// if the name or time/rate configuration is invalid, and `SeasonOverlap`
     /// if the range overlaps any existing season.
+    ///
+    /// # Privacy
+    /// `name` is stored and emitted publicly; use non-PII campaign labels
+    /// only (see `docs/DATA_POLICY.md`).
     pub fn add_season(
         env: Env,
         admin: Address,
@@ -6678,6 +6962,8 @@ impl VaultContract {
         crate::management_fee::accrue_and_mint(env);
         // Issue #869: a fixed-term series blocks exits until it matures.
         crate::vault_series::require_withdraw_allowed(env);
+        crate::grant_lock::require_unlocked(env, staker, shares);
+        crate::drip_withdrawal::require_unlocked(env, staker, shares);
         // Principal stays recoverable, but only to the owner's own address.
         crate::address_blocklist::require_withdrawal_allowed(env, staker, recipient)?;
         crate::withdrawal_allowlist::require_destination_allowed(env, staker, recipient)?;
@@ -6861,6 +7147,9 @@ impl VaultContract {
         } else if crate::rage_quit::is_active(env) {
             // A rage-quit window is open: exits are fee-free (locks still apply).
             0
+        } else if balance::get_fee_decay_config(env).is_some() {
+            // Issue #985: time-decaying fee takes precedence over both flat and dynamic.
+            Self::compute_decay_fee_bps_for(env, staker)
         } else if balance::get_dynamic_fee_config(env).is_some() {
             Self::compute_dynamic_fee_bps(env)
         } else {
@@ -9266,6 +9555,10 @@ impl VaultContract {
     /// characters — reverts with `DescriptionTooLong` if exceeded.
     ///
     /// Emits a `description_updated` event on every change.
+    ///
+    /// # Privacy
+    /// `description` is public and permanent on-chain; never include PII or
+    /// private contact endpoints (see `docs/DATA_POLICY.md`).
     pub fn set_pool_description(
         env: Env,
         admin: Address,
@@ -9883,9 +10176,8 @@ impl VaultContract {
         let token_client = token::Client::new(&env, &token_addr);
         token_client.transfer(&env.current_contract_address(), &protocol, &amount);
 
-        use soroban_sdk::IntoVal;
-        let args: Vec<soroban_sdk::Val> = (env.current_contract_address(), amount).into_val(&env);
-        env.invoke_contract::<()>(&protocol, &symbol_short!("deposit"), args);
+        crate::typed_clients::YieldProtocolClient::new(&env, &protocol)
+            .deposit(&env.current_contract_address(), &amount);
 
         let deployed = balance::get_yield_deployed(&env)
             .checked_add(amount)
@@ -9914,10 +10206,8 @@ impl VaultContract {
         }
 
         let token_addr = Self::token_address(&env)?;
-        use soroban_sdk::IntoVal;
-        let args: Vec<soroban_sdk::Val> =
-            (token_addr, env.current_contract_address(), amount).into_val(&env);
-        let returned: i128 = env.invoke_contract(&protocol, &symbol_short!("withdraw"), args);
+        let returned: i128 = crate::typed_clients::YieldProtocolClient::new(&env, &protocol)
+            .withdraw(&token_addr, &env.current_contract_address(), &amount);
 
         balance::set_yield_deployed(&env, deployed - amount);
 
@@ -10051,8 +10341,7 @@ impl VaultContract {
         }
 
         let raw_weight = crate::governance_source::raw_weight(&env, &gov_source, &user)?;
-        if raw_weight <= 0 && gov_source.mode != crate::governance_source::GovernanceSource::Stake
-        {
+        if raw_weight <= 0 {
             return Err(VaultError::PositionNotFound);
         }
         // Apply weighting mode snapshotted at proposal creation time so that
@@ -10107,6 +10396,10 @@ impl VaultContract {
     /// `AlreadyInitialized` if it was already enacted, or `EpochNotFinalized`
     /// if the voting period has not ended yet.
     pub fn enact_proposal(env: Env, proposal_id: u32) -> Result<(), VaultError> {
+        crate::progressive_decentralization::require_power(
+            &env,
+            crate::progressive_decentralization::AdminPower::Governance,
+        );
         let mut proposal =
             balance::get_proposal(&env, proposal_id).ok_or(VaultError::PositionNotFound)?;
         if proposal.enacted {
@@ -10165,12 +10458,17 @@ impl VaultContract {
                     let rate = u32::try_from(proposal.new_value)
                         .map_err(|_| VaultError::ArithmeticError)?;
                     Self::validate_rate_bps(rate)?;
+                    if rate > crate::governance_bounds::get(&env).max_reward_rate_bps {
+                        return Err(VaultError::RateTooHigh);
+                    }
                     balance::set_reward_rate_bps(&env, rate);
                 }
                 ProposableParam::UnstakeFee => {
                     let bps = u32::try_from(proposal.new_value)
                         .map_err(|_| VaultError::ArithmeticError)?;
-                    if bps > MAX_UNSTAKE_FEE_BPS {
+                    if bps > MAX_UNSTAKE_FEE_BPS
+                        || bps > crate::governance_bounds::get(&env).max_fee_bps
+                    {
                         return Err(VaultError::UnstakeFeeTooHigh);
                     }
                     balance::set_unstake_fee_bps(&env, bps);
@@ -10179,6 +10477,8 @@ impl VaultContract {
                     if proposal.new_value < 0 {
                         return Err(VaultError::ZeroAmount);
                     }
+                    crate::governance_bounds::check_pool_cap_change(&env, proposal.new_value)
+                        .map_err(|_| VaultError::PoolCapReached)?;
                     balance::set_pool_cap(&env, proposal.new_value);
                 }
                 ProposableParam::MinStake => {
@@ -10653,6 +10953,38 @@ impl VaultContract {
         let fee_span = (config.max_fee_bps - config.base_fee_bps) as u64;
         let extra = fee_span.saturating_mul(progress) / range;
         config.base_fee_bps + extra as u32
+    }
+
+    // ── Issue #985: time-decaying fee helper ──────────────────────────────────
+
+    /// Compute the decayed unstake fee in bps for `user`.
+    ///
+    /// Returns 0 when no decay config is set, when the user has no recorded
+    /// stake-entry ledger, or when the holding period has fully elapsed.
+    fn compute_decay_fee_bps_for(env: &Env, user: &Address) -> u32 {
+        let config = match balance::get_fee_decay_config(env) {
+            Some(c) => c,
+            None => return 0,
+        };
+        let staked_at: u32 = env
+            .storage()
+            .persistent()
+            .get(&DataKey::StakedAtLedger(user.clone()))
+            .unwrap_or(0);
+        if staked_at == 0 {
+            return 0;
+        }
+        let age = env.ledger().sequence().saturating_sub(staked_at);
+        if age >= config.decay_ledgers {
+            return 0;
+        }
+        // Linear interpolation: fee = start_bps * (decay_ledgers - age) / decay_ledgers
+        let remaining = (config.decay_ledgers - age) as u64;
+        let total = config.decay_ledgers as u64;
+        let bps = (config.start_bps as u64)
+            .saturating_mul(remaining)
+            / total;
+        bps as u32
     }
 
     // ── Issue #214: staker reputation score helpers ───────────────────────────
@@ -11213,6 +11545,10 @@ impl VaultContract {
     /// to `MAX_MILESTONE_NAME_LEN` bytes (excess returns `InvalidMultisigConfig`).
     ///
     /// Reverts with `TooManyMilestones` if the cap is already reached.
+    ///
+    /// # Privacy
+    /// `name` is stored and emitted publicly; never include PII
+    /// (see `docs/DATA_POLICY.md`).
     pub fn add_milestone(
         env: Env,
         admin: Address,
@@ -11324,6 +11660,10 @@ impl VaultContract {
     /// `UnsupportedInputToken`).
     ///
     /// Reverts with `ZeroAmount` if `trigger_price` is not positive.
+    ///
+    /// # Privacy
+    /// `asset_id` is stored and emitted publicly; pass only a public asset
+    /// ticker/code and never PII (see `docs/DATA_POLICY.md`).
     pub fn set_price_condition(
         env: Env,
         user: Address,
@@ -11360,10 +11700,8 @@ impl VaultContract {
         let condition =
             balance::get_price_condition(&env, &user).ok_or(VaultExtError::NotInitialized)?;
 
-        use soroban_sdk::IntoVal;
-        let args: Vec<soroban_sdk::Val> = (condition.asset_id.clone(),).into_val(&env);
-        let oracle_price: i128 =
-            env.invoke_contract(&oracle_addr, &symbol_short!("get_price"), args);
+        let oracle_price: i128 = crate::typed_clients::OracleAdapterClient::new(&env, &oracle_addr)
+            .get_price(&condition.asset_id);
 
         let met = match condition.direction {
             TriggerDirection::Below => oracle_price < condition.trigger_price,
@@ -13649,7 +13987,11 @@ impl VaultContract {
             offered_amount: my_amount,
             requested_address: counterparty.clone(),
             requested_amount: their_amount,
-            expires_at: env.ledger().sequence() + duration_ledgers,
+            expires_at: env
+                .ledger()
+                .sequence()
+                .checked_add(duration_ledgers)
+                .ok_or(VaultFeatureError::ArithmeticError)?,
         };
         let offer_key = Self::swap_offer_key(&env, next_id);
         env.storage().instance().set(&offer_key, &offer);
@@ -14212,10 +14554,41 @@ impl VaultContract {
             .unwrap_or(0)
     }
 
-    /// Read-only query for the number of unique depositor addresses that have
-    /// ever deposited into the pool (issue #568).
+    /// Read-only query for the number of depositor addresses that count toward
+    /// the depositor cap (issue #991).
+    ///
+    /// When a minimum counted position has been configured via
+    /// `set_min_counted_position`, only positions at or above that threshold
+    /// are included. Otherwise every non-zero position counts.
     pub fn get_depositor_count(env: Env) -> u32 {
-        Self::depositor_count(&env)
+        crate::vault::depositor_index::qualifying_count(&env)
+    }
+
+    /// Admin: set the minimum share balance a position must hold to count
+    /// toward the depositor cap (issue #991).
+    ///
+    /// Dust wallets that never reach `amount` are ignored by
+    /// `get_depositor_count` and do not consume a cap slot. `0` disables the
+    /// threshold and every non-zero position counts (the default).
+    ///
+    /// # Authorization
+    /// Requires the stored admin to sign.
+    ///
+    /// # Errors
+    /// - `Unauthorized`: caller is not the stored admin.
+    /// - `NotInitialized`: no admin is stored.
+    pub fn set_min_counted_position(
+        env: Env,
+        admin: Address,
+        amount: i128,
+    ) -> Result<(), VaultError> {
+        admin.require_auth();
+        if admin != admin::get_admin(&env)? {
+            return Err(VaultError::Unauthorized);
+        }
+        crate::vault::depositor_index::set_min_counted_position(&env, amount);
+        crate::ttl_management::bump(&env);
+        Ok(())
     }
 
     // ── Issue #523: top-depositor leaderboard ──────────────────────────────
@@ -15682,3 +16055,5 @@ pub mod claim_split;
 pub mod insolvency_mode;
 #[path = "recurring_deposit.rs"]
 pub mod recurring_deposit;
+#[path = "solvency_report.rs"]
+pub mod solvency_report;

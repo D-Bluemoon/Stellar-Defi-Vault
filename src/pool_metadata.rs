@@ -31,6 +31,10 @@ const METADATA_KEY: Symbol = symbol_short!("pool_meta");
 const REVISION_KEY: Symbol = symbol_short!("pm_rev");
 
 /// Display metadata for the pool.
+///
+/// # Privacy
+/// Free-text fields (`name`, `description`, `website`) are public and permanent
+/// on-chain; never store personal data or secret URLs (see `docs/DATA_POLICY.md`).
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PoolMetadata {
@@ -93,6 +97,10 @@ impl VaultContract {
     /// The change is also appended to the parameter change log as
     /// `pool_metadata`, with the old and new revision as the values and the
     /// new pool name as the reason.
+    ///
+    /// # Privacy
+    /// `metadata` text fields are public and permanent in contract storage and
+    /// events; never include PII or secret credentials (see `docs/DATA_POLICY.md`).
     pub fn set_pool_metadata(
         env: Env,
         admin: Address,

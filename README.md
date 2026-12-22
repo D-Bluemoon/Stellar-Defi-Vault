@@ -92,12 +92,43 @@ calls them:
   additional time delay. Admin recovery has its own delay. The timelock can be
   set to zero, so delayed actions are not an absolute guarantee.
 
+### Progressive admin-power expiries
+
+The admin can publish an irreversible expiry schedule. Each expiry can be
+shortened but not extended or removed; the capability is unavailable starting
+at the listed ledger. `None` means no expiry is configured.
+
+| Admin power | Expiry ledger |
+|---|---|
+| Economics (reward rates and fees) | `None` or `Some(ledger)` in `get_power_schedule()` |
+| Treasury | `None` or `Some(ledger)` in `get_power_schedule()` |
+| Emergency (pause and unpause) | `None` or `Some(ledger)` in `get_power_schedule()` |
+| Upgrade | `None` or `Some(ledger)` in `get_power_schedule()` |
+| Governance (proposal execution) | `None` or `Some(ledger)` in `get_power_schedule()` |
+| Access (guardian and role administration) | `None` or `Some(ledger)` in `get_power_schedule()` |
+| Migration | `None` or `Some(ledger)` in `get_power_schedule()` |
+
+`set_power_expiry(admin, power, expires_at, confirm)` requires `confirm = true`.
+Calls guarded by an expired capability revert with `PowerExpired`. The
+deployment's immutable `Bounds` also limits the maximum fee, reward rate, and
+per-step pool-cap change; `tighten_bounds` can only reduce those limits.
+
 The admin cannot withdraw another user's shares or principal through the normal
 withdrawal path: user withdrawals require the user's own authorization. Read
 the full function-by-function model, shutdown behavior, and failure scenarios
 in [`docs/SECURITY.md`](docs/SECURITY.md). This section and that document must
 be updated whenever an admin-gated function, role, or admin-controlled
 parameter is added or changed.
+
+The executable abuse simulations in
+[`src/test_admin_abuse_simulation.rs`](src/test_admin_abuse_simulation.rs) feed
+these bounds into the trust model:
+
+| Role | Worst-case calls exercised | Principal-safety result |
+| --- | --- | --- |
+| Admin | Fee ceilings, reward-rate ceiling, blocklist, pause, KYC, withdraw-only mode, rescue/treasury sweep, normal-path withdrawal auth | User shares cannot be withdrawn with admin-only auth. Unstake fees are capped at 20%; claim fees are capped at 5% and apply only to rewards. Blocked/KYC-blocked users can still exit to themselves. Paused users can recover principal via `emergency_withdraw`; withdraw-only exits are fee-free. Stake and reward tokens cannot be rescued or swept through the treasury. |
+| Guardian | `guardian_pause`, reward pause, upgrade cancellation, admin-only entrypoints | Guardian can freeze the pool or reward accrual and cancel a queued upgrade, but cannot unpause, enter withdraw-only mode, block addresses, set an upgrader, or rescue tokens. Principal remains recoverable by its owner, including through `emergency_withdraw` while paused. |
+| Upgrader | Immediate admin upgrade attempt, queued upgrade execution before the delay, admin-only entrypoints | Once an upgrader is configured, the immediate admin `upgrade_wasm` path is rejected. A queued upgrade cannot execute before `UPGRADE_DELAY_LEDGERS` (about two days), must be executed by the configured upgrader, and remains cancellable by the guardian or upgrader. The upgrader has no pause, blocklist, or rescue powers. |
 
 ## Getting Started
 
@@ -189,6 +220,14 @@ make event-snapshots       # regenerate event snapshots for review    — docs/E
 - [docs/adr/](docs/adr/README.md) — architecture decision records explaining why
   the rounding, storage, fee-routing, gating, and admin-transfer models are what
   they are.
+- [docs/DATA_POLICY.md](docs/DATA_POLICY.md) — no-PII-on-chain policy, field audit,
+  and off-chain operator data handling guidance.
+- [docs/GOVERNANCE_PROCESS.md](docs/GOVERNANCE_PROCESS.md) — human governance lifecycle,
+  guardian powers, stage-to-contract mapping, and [proposal template](docs/proposal-template.md).
+- [docs/VERIFY.md](docs/VERIFY.md) — verifying pool activity, events, admin/config
+  state, and Wasm hashes on Stellar block explorers and the Stellar CLI.
+- [docs/OPERATING.md](docs/OPERATING.md) — operator checklist for sizing and funding
+  the reward pool and planning/announcing reward-rate changes.
 
 ### Deploying to Testnet
 
@@ -346,6 +385,15 @@ file, `2` on a usage/runtime error, and `0` otherwise — handy as a CI gate.
 same comparison helpers, so post-deployment checks and `vaultctl params diff`
 can never drift apart.
 
+For offline envelope signing with local keys, a Ledger, or unsigned output,
+see [Ledger signing with `vaultctl`](./docs/OPERATOR_LEDGER.md).
+
+## Reference indexer GraphQL API
+
+The read-only GraphQL API for positions, events, claims, and pool-stat
+time-series lives in [`packages/indexer-api`](./packages/indexer-api) and is
+documented in [`docs/INDEXER_GRAPHQL.md`](./docs/INDEXER_GRAPHQL.md).
+
 ## Reward Pool Runway Simulation
 
 [`scripts/runway-sim.ts`](./scripts/runway-sim.ts) projects when the reward
@@ -405,6 +453,24 @@ high  (200%/yr TVL growth): exhausted around month 9
 Run `npx tsx scripts/runway-sim.ts --help` for the full option list. The
 output above is from an actual run of the script, not fabricated — try the
 same command to reproduce it.
+
+## Agent-Based Economic Simulation
+
+[`sim/`](./sim/README.md) provides a seeded agent-based economic simulation harness using the contract's exact integer math constants (`BPS_DENOMINATOR`, `LEDGERS_PER_DAY`, `STELLAR_LEDGERS_PER_YEAR`, `ACCUMULATOR_SCALE`, `MAX_UNSTAKE_FEE_BPS`). It simulates passive stakers, yield chasers, whales exiting, and reward-timing attackers, reporting reward pool runway, share price path, concentration (Top-1, Top-3, HHI, Gini), and attacker PnL.
+
+Run the three built-in example scenarios (seeded for reproducibility):
+
+```bash
+python3 -m sim --scenario healthy-baseline --seed 42
+python3 -m sim --scenario mercenary-runway-drain --seed 42
+python3 -m sim --scenario jit-attacker-zero-fee --seed 42
+```
+
+- **`healthy-baseline`**: 8% APR, 1% unstake fee, funded reward pool — remains solvent with `-21,461.44` token attacker PnL (`STABLE`).
+- **`mercenary-runway-drain`**: 35% APR, underfunded pool (`12,000` tokens), mercenary yield chasers & whale exit — exhausts reward pool at step 9 with `74.4%` peak Top-1 concentration.
+- **`jit-attacker-zero-fee`**: 0% unstake fee around lump-sum `add_yield` injections — allows JIT attackers to extract `+48,675.96` tokens (`+0.49%` ROI).
+
+See [`sim/README.md`](./sim/README.md) for full details and test commands (`python3 -m unittest discover -s sim -v`).
 
 ## Seeding Demo Accounts
 

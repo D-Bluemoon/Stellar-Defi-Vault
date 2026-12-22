@@ -33,6 +33,7 @@ impl<'a> Fixture<'a> {
     fn with_depositors(count: u32) -> Self {
         let env = Env::default();
         env.mock_all_auths();
+        // budget-ok: fixture construction seeds up to 1000 users; measured calls use independent budgets.
         env.budget().reset_unlimited();
         env.ledger().with_mut(|ledger| {
             ledger.min_temp_entry_ttl = 10_000_000;
@@ -52,6 +53,7 @@ impl<'a> Fixture<'a> {
         for _ in 0..count {
             let user = Address::generate(&env);
             token_admin.mint(&user, &1_000);
+            // budget-ok: seed the benchmark fixture without charging setup to an operation.
             env.budget().reset_unlimited();
             vault.stake(&user, &1_000);
             users.push(user);
@@ -66,6 +68,7 @@ impl<'a> Fixture<'a> {
     }
 
     fn measure(&self, operation: &'static str, depositors: u32, call: impl FnOnce()) -> Measurement {
+        // budget-ok: collect a complete cost measurement, including over-limit regressions.
         self.env.budget().reset_unlimited();
         call();
         Measurement {
@@ -99,7 +102,7 @@ impl<'a> Fixture<'a> {
     }
 }
 
-fn baseline_for(operation: &str, depositors: u32) -> (u64, u64, u64) {
+pub(crate) fn baseline_for(operation: &str, depositors: u32) -> (u64, u64, u64) {
     for line in BASELINE.lines().filter(|line| !line.starts_with('#')) {
         let mut columns = line.split(',');
         let Some(name) = columns.next() else { continue };

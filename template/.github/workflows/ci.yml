@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.94.0
+        with:
+          targets: wasm32v1-none
+      - name: Validate pool config
+        run: python3 scripts/validate-config.py config/pool.toml
+      - name: Test
+        run: |
+          cargo generate-lockfile
+          cargo test --locked --features testutils
+      - name: Build WASM
+        run: cargo build --locked --target wasm32v1-none --release

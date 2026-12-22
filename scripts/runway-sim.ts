@@ -31,6 +31,7 @@
  * required; see the README for alternatives.)
  */
 
+import { formatAmount } from "../packages/sdk/src/amount.js";
 import { simulateWithStellar } from "./rpc.js";
 
 // ---------------------------------------------------------------------------
@@ -77,6 +78,12 @@ interface ScenarioResult {
 /** Reward-pool spend over `days` days, at `rateBps` against `tvl` — the
  * same formula as `reward_math::reward_for_ledgers` with every multiplier
  * neutral, applied pool-wide (amount = tvl) rather than per position. */
+/** Exact BigInt drain over `days` days in raw base units (matches contract truncating math). */
+export function drainOverDaysRaw(tvlRaw: bigint, rateBps: bigint, days: bigint): bigint {
+  const ledgers = days * BigInt(LEDGERS_PER_DAY);
+  return (tvlRaw * rateBps * ledgers) / (BigInt(BOOST_BPS_BASE) * BigInt(STELLAR_LEDGERS_PER_YEAR));
+}
+
 function drainOverDays(tvl: number, rateBps: number, days: number): number {
   const ledgers = days * LEDGERS_PER_DAY;
   return (tvl * rateBps * ledgers) / (BOOST_BPS_BASE * STELLAR_LEDGERS_PER_YEAR);
@@ -352,11 +359,10 @@ function main(): void {
     console.error(`Reading live pool state for ${args.contractId} on ${args.network}...`);
     try {
       const raw = readPoolStateRawFromRpc(args.contractId, args.network, args.identity);
-      const scale = 10 ** args.decimals;
       state = {
-        tvl: raw.tvlRaw / scale,
+        tvl: Number(formatAmount(BigInt(Math.trunc(raw.tvlRaw)), args.decimals)),
         rateBps: raw.rateBps,
-        rewardPool: raw.rewardPoolRaw / scale,
+        rewardPool: Number(formatAmount(BigInt(Math.trunc(raw.rewardPoolRaw)), args.decimals)),
       };
     } catch (err) {
       console.error(`Failed to read pool state via the Stellar CLI: ${(err as Error).message}`);

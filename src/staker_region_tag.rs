@@ -83,6 +83,10 @@ impl VaultContract {
     /// Issue #430: set the caller's voluntary region tag (1–10 alphanumeric
     /// characters, e.g. an ISO 3166 code). Requires an active position.
     /// Replaces any existing tag.
+    ///
+    /// # Privacy
+    /// `region_code` is stored and emitted publicly; supply only a coarse
+    /// country/region code and never fine-grained location or PII (`docs/DATA_POLICY.md`).
     pub fn set_region_tag(
         env: Env,
         user: Address,

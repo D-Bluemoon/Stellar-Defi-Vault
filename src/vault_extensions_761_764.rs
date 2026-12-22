@@ -18,7 +18,7 @@
 //! under dedicated raw `Symbol` keys, consistent with the rest of the codebase.
 
 use soroban_sdk::{
-    contractimpl, contracttype, symbol_short, token, Address, Env, IntoVal, Symbol, Val, Vec,
+    contractimpl, contracttype, symbol_short, token, Address, Env, Symbol, Vec,
 };
 
 use crate::admin;
@@ -163,31 +163,21 @@ pub struct StrategyClient;
 
 impl StrategyAdapter for StrategyClient {
     fn deposit(env: &Env, adapter: &Address, amount: i128) -> Result<(), GovernanceStrategyError> {
-        let args: Vec<Val> = Vec::from_array(env, [amount.into_val(env)]);
-        env.try_invoke_contract::<Val, Val>(adapter, &Symbol::new(env, "deposit"), args)
-            .map_err(|_| GovernanceStrategyError::AdapterCallFailed)?
-            .map_err(|_| GovernanceStrategyError::AdapterCallFailed)?;
+        crate::typed_clients::StrategyAdapterClient::new(env, adapter)
+            .deposit(&amount);
         Ok(())
     }
 
     fn withdraw(env: &Env, adapter: &Address, amount: i128) -> Result<i128, GovernanceStrategyError> {
-        let args: Vec<Val> = Vec::from_array(env, [amount.into_val(env)]);
-        let res = env
-            .try_invoke_contract::<Val, Val>(adapter, &Symbol::new(env, "withdraw"), args)
-            .map_err(|_| GovernanceStrategyError::AdapterCallFailed)?
-            .map_err(|_| GovernanceStrategyError::AdapterCallFailed)?;
-        let val: i128 = res.into_val(env);
-        Ok(val)
+        let returned = crate::typed_clients::StrategyAdapterClient::new(env, adapter)
+            .withdraw(&amount);
+        Ok(returned)
     }
 
     fn total_assets(env: &Env, adapter: &Address) -> Result<i128, GovernanceStrategyError> {
-        let args: Vec<Val> = Vec::new(env);
-        let res = env
-            .try_invoke_contract::<Val, Val>(adapter, &Symbol::new(env, "total_assets"), args)
-            .map_err(|_| GovernanceStrategyError::AdapterCallFailed)?
-            .map_err(|_| GovernanceStrategyError::AdapterCallFailed)?;
-        let val: i128 = res.into_val(env);
-        Ok(val)
+        let assets = crate::typed_clients::StrategyAdapterClient::new(env, adapter)
+            .total_assets();
+        Ok(assets)
     }
 }
 

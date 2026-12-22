@@ -1,0 +1,46 @@
+name: Public Stats
+
+on:
+  schedule:
+    - cron: "0 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+
+      - run: npm install --no-audit --no-fund
+
+      - name: Build the stats page
+        env:
+          CONTRACT_ID: ${{ vars.CONTRACT_ID || secrets.CONTRACT_ID }}
+          RPC_URL: ${{ vars.RPC_URL || 'https://soroban-testnet.stellar.org' }}
+        run: npx tsx scripts/public-stats.ts
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public-stats
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

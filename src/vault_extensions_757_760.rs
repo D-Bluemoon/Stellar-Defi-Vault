@@ -27,7 +27,7 @@ const DEFAULT_MAX_VE_DURATION: u32 = 100_000;
 const DEFAULT_MAX_VE_BOOST_BPS: u32 = 5_000; // +50% max boost
 const DEFAULT_VE_AMOUNT_SCALE: i128 = crate::constants::BPS_DENOMINATOR; // token scale for max boost calculation
 
-fn get_ve_config(env: &Env) -> (u32, u32, i128) {
+pub(crate) fn get_ve_config(env: &Env) -> (u32, u32, i128) {
     env.storage()
         .instance()
         .get(&VE_CONFIG_KEY)

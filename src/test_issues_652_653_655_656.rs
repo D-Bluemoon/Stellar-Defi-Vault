@@ -31,7 +31,6 @@ struct Fixture<'a> {
 fn fixture<'a>(decimals: u32, fee_bps: u32, reward_rate: i128) -> Fixture<'a> {
     let env = Env::default();
     env.mock_all_auths();
-    env.budget().reset_unlimited();
     let admin = Address::generate(&env);
     let (token_id, token) = setup_mock_token(&env, decimals, fee_bps);
     let vault_id = env.register_contract(None, VaultContract);
@@ -271,7 +270,6 @@ fn blocked_recipient_withdraw_reverts_and_keeps_shares() {
 
 fn strict_fixture<'a>() -> (Env, Address, Address, VaultContractClient<'a>, MockTokenClient<'a>) {
     let env = Env::default();
-    env.budget().reset_unlimited();
     let admin = Address::generate(&env);
     let (token_id, token) = setup_mock_token(&env, 7, 0);
     let vault_id = env.register_contract(None, VaultContract);

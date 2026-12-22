@@ -482,7 +482,11 @@ impl VaultContract {
         caller.require_auth();
 
         let is_admin = admin::require_admin_as(&env, &caller).is_ok();
-        let is_guardian = crate::guardian_pause::is_guardian(env.clone(), caller.clone());
+        let guardian = crate::guardian_pause::get_guardian(&env);
+        if !is_admin && guardian.is_none() {
+            return Err(StrategyError::NoGuardian);
+        }
+        let is_guardian = guardian.as_ref() == Some(&caller);
 
         if !is_admin && !is_guardian {
             return Err(StrategyError::Unauthorized);

@@ -959,6 +959,9 @@ pub enum VaultFeature2Error {
     /// Returned by `claim_airdrop()` when the user has no weight at the
     /// snapshot ledger.
     InsufficientStake = 13,
+    /// Returned when an account address is supplied where a contract address
+    /// is required (issue #918).
+    NotAContract = 14,
 }
 
 /// Ninth error enum, for issues #519 (vote-weight delegation) and #520
@@ -1379,6 +1382,8 @@ pub enum VaultSafetyError {
     RecurringDepositNotDue = 27,
     /// Returned when a list parameter repeats the same address (issue #919).
     DuplicateEntry = 28,
+    /// Returned by guardian-only entrypoints while no guardian is configured.
+    NoGuardian = 29,
 }
 
 impl From<VaultError> for VaultSafetyError {
@@ -1424,6 +1429,8 @@ pub enum StrategyError {
     AdapterFailed = 10,
     /// No loss recorded or loss amount is non-positive.
     NoLoss = 11,
+    /// No guardian is configured for this guardian-only operation.
+    NoGuardian = 12,
 }
 
 impl From<VaultError> for StrategyError {
@@ -1456,6 +1463,8 @@ pub enum UpgradeError {
     NoUpgradeQueued = 5,
     /// The upgrade delay has not elapsed yet.
     UpgradeNotReady = 6,
+    /// No guardian is configured for this guardian-only operation.
+    NoGuardian = 7,
 }
 
 impl From<VaultError> for UpgradeError {

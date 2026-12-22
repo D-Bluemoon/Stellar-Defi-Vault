@@ -123,6 +123,11 @@ pub fn get_spending_proposal(env: &Env, proposal_id: u32) -> Option<SpendingProp
         .get(&proposal_key(env, proposal_id))
 }
 
+/// Submit a community treasury spending proposal.
+///
+/// # Privacy
+/// `purpose` is stored publicly and permanently on-chain; never include PII,
+/// personal emails, or KYC details (`docs/DATA_POLICY.md`).
 pub fn propose_spending(
     env: &Env,
     user: &Address,

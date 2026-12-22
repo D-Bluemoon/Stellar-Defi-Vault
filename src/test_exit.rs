@@ -128,3 +128,56 @@ fn blocked_user_can_exit_to_their_own_address_only() {
     assert_eq!(reward, 0);
     assert_eq!(f.vault.shares_of(&f.alice), 0);
 }
+
+/// Issue #1100: composite entrypoints authorize the user exactly once, at the
+/// public entrypoint. `env.auths()` is the auth tree the host recorded for the
+/// last invocation; the user must appear as exactly one root, and that root
+/// must be the composite function itself (inner steps, like the token
+/// transfer, appear as sub-invocations of it, not as extra roots).
+mod auth_tree_1100 {
+    use super::*;
+    use soroban_sdk::{testutils::AuthorizedFunction, Symbol};
+
+    /// Asserts `who` has exactly one root authorization in the last
+    /// invocation, and that it is `entry` on the vault.
+    fn assert_single_root(f: &Fixture, who: &Address, entry: &str) {
+        let expected = Symbol::new(&f.env, entry);
+        let roots: std::vec::Vec<_> = f
+            .env
+            .auths()
+            .into_iter()
+            .filter(|(addr, _)| addr == who)
+            .collect();
+        assert_eq!(roots.len(), 1, "{entry}: user must be authorized exactly once");
+        match &roots[0].1.function {
+            AuthorizedFunction::Contract((contract, name, _)) => {
+                assert_eq!(contract, &f.vault.address, "{entry}: root auth must be on the vault");
+                assert_eq!(name, &expected, "{entry}: root auth must be the composite entrypoint");
+            }
+            _ => panic!("{entry}: root auth must be a contract call"),
+        }
+    }
+
+    #[test]
+    fn exit_authorizes_user_once() {
+        let f = Fixture::new();
+        f.vault.stake(&f.alice, &STAKE, &0);
+        f.vault.exit(&f.alice, &f.bob);
+        assert_single_root(&f, &f.alice, "exit");
+    }
+
+    #[test]
+    fn withdraw_to_authorizes_user_once() {
+        let f = Fixture::new();
+        f.vault.stake(&f.alice, &STAKE, &0);
+        f.vault.withdraw_to(&f.alice, &(STAKE / 2), &f.bob);
+        assert_single_root(&f, &f.alice, "withdraw_to");
+    }
+
+    #[test]
+    fn deposit_and_lock_authorizes_user_once() {
+        let f = Fixture::new();
+        f.vault.deposit_and_lock(&f.alice, &STAKE, &1_000_u32, &None);
+        assert_single_root(&f, &f.alice, "deposit_and_lock");
+    }
+}

@@ -87,6 +87,15 @@ pub fn record_of(env: &Env, user: &Address) -> Option<EarlyBirdRecord> {
     env.storage().persistent().get(&user_key(user))
 }
 
+/// The active early-bird bonus for `user` in bps (0 when ineligible or expired).
+/// Public read used by `boost_cap::effective_multiplier_internal`.
+pub(crate) fn active_user_bonus_bps(env: &Env, user: &Address) -> u32 {
+    match record_of(env, user) {
+        Some(record) => active_bonus_bps(env, &record),
+        None => 0,
+    }
+}
+
 /// The bonus bps that currently applies to `record` (0 when the address missed
 /// the cutoff or the bonus has expired).
 fn active_bonus_bps(env: &Env, record: &EarlyBirdRecord) -> u32 {

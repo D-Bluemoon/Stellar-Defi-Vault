@@ -45,9 +45,39 @@ Contract PRs touch consensus-critical code. Walk this list on every change to
 ## Extra scrutiny (two reviewers)
 
 Any PR that changes **accounting** (shares, rewards, fees, caps), **admin
-powers** (roles, pauses, upgrades, parameters), or **upgrade paths** requires
-**two approving reviews** before merge. The second reviewer focuses on the
-threat model and economic invariants, not style.
+powers** (roles, pauses, upgrades, parameters), or **upgrade paths** — as well
+as any PR touching **100 or more changed lines of contract logic** (see below) —
+requires **two approving reviews** before merge. The second reviewer focuses on
+the threat model and economic invariants, not style.
+
+## PR size and review thresholds
+
+Large PRs that bundle unrelated work are hard to review safely. The automated
+PR size workflow (`.github/workflows/pr-size.yml`, backed by `scripts/pr_size.py`)
+counts additions + deletions while **ignoring** lockfiles (`Cargo.lock`,
+`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `poetry.lock`,
+`Pipfile.lock`, `uv.lock`, `Gemfile.lock`, `composer.lock`) and generated
+artifacts (`interface-spec/VaultContract.json`, `src/snapshots/**`, `*.snap`,
+`test_snapshots/**`, `*.generated.*`, `*.min.js`, `*.min.css`, and build
+directories).
+
+| Label | Changed lines (non-generated) | Automated action |
+| --- | --- | --- |
+| `size/xs` | 0–9 | Size label applied |
+| `size/s` | 10–49 | Size label applied |
+| `size/m` | 50–249 | Size label applied |
+| `size/l` | 250–499 | Size label applied |
+| `size/xl` | 500+ | Size label applied + bot comment suggesting a split with links to `CONTRIBUTING.md` |
+
+### Contract-logic second-reviewer threshold
+
+- **Scope:** Non-test Rust contract files under `src/`, `contracts/`, and
+  `features/` (excluding `src/test.rs`, `src/test_*.rs`, `tests/`, and `fuzz/`).
+- **Threshold:** **100 changed lines** (additions + deletions).
+- **Enforcement:** PRs meeting or exceeding 100 contract-logic lines receive the
+  `needs-second-reviewer` label, an automated notice, and must obtain **2
+  approving reviews** from non-author reviewers in the `Second reviewer gate
+  (contract logic)` check before merge.
 
 ## Low-quality and incomplete PRs
 

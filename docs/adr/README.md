@@ -25,6 +25,7 @@ accident.
 | [0004](./0004-gating-precedence.md) | Gating precedence for pool states | Accepted |
 | [0005](./0005-two-step-admin-transfer.md) | Two-step admin transfer | Accepted |
 | [0006](./0006-dco-sign-off.md) | DCO sign-off enforcement | Accepted |
+| [0007](./0007-contract-governance-checkpoints.md) | Contract-owned governance checkpoints | Accepted |
 
 ## When a change needs an ADR
 
